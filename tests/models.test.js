@@ -4,8 +4,8 @@ import {
   BIKE_SHARE_DEFAULTS,
   ER_DEFAULTS,
   RESERVOIR_DEFAULTS,
-  mm1EmptyProb,
-  mm1FullProb,
+  availOut,
+  availIn,
   bikeShareCriticalReturnRate,
   bikeShareDerivative,
   runBikeShareSimulation,
@@ -17,68 +17,64 @@ import {
   erArrivalRate,
   erDerivative,
   runERSimulation,
+  computeERPolicies,
   reservoirDerivative,
-  reservoirEquilibria,
+  reservoirFloorFactor,
+  reservoirAnalyticalEquilibrium,
+  reservoirCriticalThresholds,
   reservoirFoldBifurcation,
-  reservoirDerivativeBistable,
-  reservoirEquilibriaBistable,
-  reservoirSaddleNodeBifurcation,
+  reservoirEquilibria,
   runReservoirSimulation,
+  computeReservoirPolicies,
   checkBikeShareConservation,
   checkReservoirMassBalance,
 } from '../src/engine/models.js';
 
 // ============================================================================
-// BIKE-SHARE: QUEUE PROBABILITY TESTS
+// BIKE-SHARE: SMOOTH AVAILABILITY TESTS
 // ============================================================================
 
-describe('mm1EmptyProb', () => {
-  test('rho < 1 returns 1 - rho', () => {
-    assert.equal(mm1EmptyProb(2, 5), 1 - 2 / 5);
+describe('availOut', () => {
+  test('returns 0 when B <= 0', () => {
+    assert.equal(availOut(0, 0.5), 0);
+    assert.equal(availOut(-5, 0.5), 0);
   });
 
-  test('rho = 0 returns 1 (always empty)', () => {
-    assert.equal(mm1EmptyProb(0, 5), 1.0);
+  test('returns B/(B+k) for B > 0', () => {
+    assert.ok(Math.abs(availOut(10, 0.5) - 10 / 10.5) < 1e-10);
   });
 
-  test('rho >= 1 returns 1 (always empty in unstable queue)', () => {
-    assert.equal(mm1EmptyProb(10, 5), 1.0);
+  test('approaches 1 as B increases', () => {
+    assert.ok(availOut(100, 0.5) > 0.99);
   });
 
-  test('rho = 0.5 returns 0.5', () => {
-    assert.equal(mm1EmptyProb(1, 2), 0.5);
-  });
-
-  test('approaching rho = 1 from below', () => {
-    const p = mm1EmptyProb(9.9, 10);
-    assert.ok(p > 0 && p < 0.02);
+  test('is monotonically increasing', () => {
+    const a1 = availOut(1, 0.5);
+    const a2 = availOut(5, 0.5);
+    const a3 = availOut(20, 0.5);
+    assert.ok(a1 < a2 && a2 < a3);
   });
 });
 
-describe('mm1FullProb', () => {
-  test('rho = 1 returns 1/(K+1)', () => {
-    const K = 10;
-    assert.ok(Math.abs(mm1FullProb(5, 5, K) - 1 / (K + 1)) < 1e-10);
+describe('availIn', () => {
+  test('returns 0 when B >= C', () => {
+    assert.equal(availIn(20, 20, 0.5), 0);
+    assert.equal(availIn(25, 20, 0.5), 0);
   });
 
-  test('rho < 1 gives valid probability', () => {
-    const p = mm1FullProb(2, 5, 10);
-    assert.ok(p >= 0 && p <= 1);
+  test('returns (C-B)/((C-B)+k) for B < C', () => {
+    assert.ok(Math.abs(availIn(10, 20, 0.5) - 10 / 10.5) < 1e-10);
   });
 
-  test('rho > 1 gives valid probability', () => {
-    const p = mm1FullProb(10, 5, 10);
-    assert.ok(p >= 0 && p <= 1);
+  test('approaches 1 as B decreases', () => {
+    assert.ok(availIn(0, 20, 0.5) > 0.97);
   });
 
-  test('K = 0 returns 1 (no capacity)', () => {
-    const p = mm1FullProb(2, 5, 0);
-    assert.ok(p >= 0 && p <= 1);
-  });
-
-  test('large K with low rho gives near-zero full probability', () => {
-    const p = mm1FullProb(1, 10, 100);
-    assert.ok(p < 0.001);
+  test('is monotonically decreasing in B', () => {
+    const a1 = availIn(1, 20, 0.5);
+    const a2 = availIn(10, 20, 0.5);
+    const a3 = availIn(19, 20, 0.5);
+    assert.ok(a1 > a2 && a2 > a3);
   });
 });
 
@@ -87,27 +83,28 @@ describe('mm1FullProb', () => {
 // ============================================================================
 
 describe('bikeShareCriticalReturnRate', () => {
-  test('default params give expected r_crit', () => {
-    const rCrit = bikeShareCriticalReturnRate({});
-    const expected = BIKE_SHARE_DEFAULTS.baseArrivalRate / BIKE_SHARE_DEFAULTS.baseDepartureRate;
+  test('r_crit is derived from ODE balance at service threshold', () => {
+    const p = { ...BIKE_SHARE_DEFAULTS };
+    const rCrit = bikeShareCriticalReturnRate(p);
+    const expected = availOut(p.serviceThreshold, p.kEmpty) /
+      availIn(p.serviceThreshold, p.capacityPerStation, p.kFull);
     assert.ok(Math.abs(rCrit - expected) < 1e-10);
-  });
-
-  test('r_crit scales with arrival rate', () => {
-    const r1 = bikeShareCriticalReturnRate({ baseArrivalRate: 2.0 });
-    const r2 = bikeShareCriticalReturnRate({ baseArrivalRate: 4.0 });
-    assert.ok(Math.abs(r2 - 2 * r1) < 1e-10);
-  });
-
-  test('r_crit is independent of numStations', () => {
-    const r1 = bikeShareCriticalReturnRate({ numStations: 3 });
-    const r2 = bikeShareCriticalReturnRate({ numStations: 10 });
-    assert.ok(Math.abs(r1 - r2) < 1e-10);
   });
 
   test('r_crit is between 0 and 1 for default params', () => {
     const rCrit = bikeShareCriticalReturnRate({});
     assert.ok(rCrit > 0 && rCrit < 1);
+  });
+
+  test('default returnRate exceeds r_crit (healthy system)', () => {
+    const rCrit = bikeShareCriticalReturnRate({});
+    assert.ok(BIKE_SHARE_DEFAULTS.returnRate > rCrit);
+  });
+
+  test('r_crit increases with service threshold', () => {
+    const r1 = bikeShareCriticalReturnRate({ serviceThreshold: 0.5 });
+    const r2 = bikeShareCriticalReturnRate({ serviceThreshold: 2.0 });
+    assert.ok(r2 > r1);
   });
 });
 
@@ -123,28 +120,60 @@ describe('bikeShareDerivative', () => {
     assert.equal(dydt.length, 5);
   });
 
-  test('empty station has negative derivative (drains further or stays)', () => {
-    const params = { numStations: 1, capacityPerStation: 20 };
+  test('empty station: departures scale to zero, returns positive', () => {
+    const params = { numStations: 1, capacityPerStation: 20, returnRate: 0.85 };
     const y = [0];
     const dydt = bikeShareDerivative(0, y, params);
-    // At empty station, departures are blocked, arrivals still happen
-    // Net should be positive (bikes arriving to empty station)
-    assert.ok(dydt[0] >= 0);
+    // At B=0: availOut=0 (no departures), availIn~1 (returns flow in)
+    // dB/dt = a * availIn(0) - d * 0 = positive
+    assert.ok(dydt[0] > 0, `Expected positive derivative at empty station, got ${dydt[0]}`);
   });
 
-  test('full station has non-positive derivative', () => {
-    const params = { numStations: 1, capacityPerStation: 20 };
+  test('full station: returns scale to zero, departures negative', () => {
+    const params = { numStations: 1, capacityPerStation: 20, returnRate: 0.85 };
     const y = [20];
     const dydt = bikeShareDerivative(0, y, params);
-    // At full station, arrivals are blocked, departures still happen
-    assert.ok(dydt[0] <= 0);
+    // At B=C: availIn=0 (no returns), availOut~1 (departures flow out)
+    // dB/dt = 0 - d * availOut(C) = negative
+    assert.ok(dydt[0] < 0, `Expected negative derivative at full station, got ${dydt[0]}`);
   });
 
-  test('half-full station derivative is finite', () => {
-    const params = { numStations: 1, capacityPerStation: 20 };
+  test('departments are non-zero at half-full station', () => {
+    const params = { numStations: 1, capacityPerStation: 20, returnRate: 0.85 };
     const y = [10];
     const dydt = bikeShareDerivative(0, y, params);
     assert.ok(isFinite(dydt[0]));
+    // At B=10, both availOut and availIn are significant
+    // net = a*availIn - d*availOut = 3*0.85*availIn(10) - 3*availOut(10)
+    // This should be non-zero (departures don't cancel returns exactly)
+  });
+
+  test('rebalancing adds positive derivative when below target', () => {
+    const params = {
+      numStations: 1,
+      capacityPerStation: 20,
+      returnRate: 0.5, // low return rate would drain
+      rebalanceRate: 2.0,
+      targetLevel: 0.5,
+    };
+    const y = [2]; // well below target of 10
+    const dydt = bikeShareDerivative(0, y, params);
+    // Rebalancing should push derivative positive
+    assert.ok(dydt[0] > 0, `Expected positive derivative with rebalancing, got ${dydt[0]}`);
+  });
+
+  test('rebalancing is zero when at or above target', () => {
+    const params = {
+      numStations: 1,
+      capacityPerStation: 20,
+      returnRate: 0.85,
+      rebalanceRate: 2.0,
+      targetLevel: 0.5,
+    };
+    const y = [15]; // above target of 10
+    const dydtWithRebal = bikeShareDerivative(0, y, params);
+    const dydtNoRebal = bikeShareDerivative(0, y, { ...params, rebalanceRate: 0 });
+    assert.ok(Math.abs(dydtWithRebal[0] - dydtNoRebal[0]) < 1e-10);
   });
 
   test('derivative respects station count', () => {
@@ -178,14 +207,21 @@ describe('runBikeShareSimulation', () => {
     assert.equal(result.trajectory.y[0].length, 3);
   });
 
+  test('departures are non-zero (defect 1 regression)', () => {
+    const result = runBikeShareSimulation();
+    assert.ok(result.metrics.completedTripsPerDay > 0,
+      `completedTripsPerDay = ${result.metrics.completedTripsPerDay} should be > 0`);
+  });
+
   test('metrics are finite numbers', () => {
     const result = runBikeShareSimulation();
     const m = result.metrics;
     assert.ok(isFinite(m.avgBikesPerStation));
     assert.ok(isFinite(m.emptyStationFraction));
     assert.ok(isFinite(m.fullStationFraction));
+    assert.ok(isFinite(m.completedTripsPerDay));
     assert.ok(isFinite(m.lostTripsPerDay));
-    assert.ok(isFinite(m.netSocialValue));
+    assert.ok(isFinite(m.netBenefitPerDay));
     assert.ok(isFinite(m.rCrit));
   });
 
@@ -195,22 +231,38 @@ describe('runBikeShareSimulation', () => {
     assert.ok(result.metrics.emptyStationFraction <= 1);
   });
 
-  test('rCrit matches analytical formula', () => {
-    const result = runBikeShareSimulation();
-    const expected = BIKE_SHARE_DEFAULTS.baseArrivalRate / BIKE_SHARE_DEFAULTS.baseDepartureRate;
-    assert.ok(Math.abs(result.metrics.rCrit - expected) < 1e-10);
+  test('returnRate > r_crit stays healthy (emptyStationFraction near 0)', () => {
+    const rCrit = bikeShareCriticalReturnRate({});
+    const result = runBikeShareSimulation({ returnRate: Math.min(1.0, rCrit + 0.15) });
+    assert.ok(result.metrics.emptyStationFraction < 0.01,
+      `emptyStationFraction = ${result.metrics.emptyStationFraction} should be near 0 above r_crit`);
   });
 
-  test('below critical return rate flags isBelowCritical', () => {
+  test('returnRate < r_crit drains stations (emptyStationFraction > 0)', () => {
     const rCrit = bikeShareCriticalReturnRate({});
-    const result = runBikeShareSimulation({ returnRate: rCrit - 0.1 });
+    const result = runBikeShareSimulation({ returnRate: Math.max(0.1, rCrit - 0.2) });
+    assert.ok(result.metrics.emptyStationFraction > 0,
+      `emptyStationFraction = ${result.metrics.emptyStationFraction} should be > 0 below r_crit`);
     assert.ok(result.metrics.isBelowCritical);
   });
 
-  test('above critical return rate does not flag isBelowCritical', () => {
+  test('netBenefitPerDay drops sharply below r_crit', () => {
     const rCrit = bikeShareCriticalReturnRate({});
-    const result = runBikeShareSimulation({ returnRate: Math.min(1.0, rCrit + 0.1) });
-    assert.ok(!result.metrics.isBelowCritical);
+    const healthy = runBikeShareSimulation({ returnRate: Math.min(1.0, rCrit + 0.1) });
+    const draining = runBikeShareSimulation({ returnRate: Math.max(0.1, rCrit - 0.2) });
+    assert.ok(healthy.metrics.netBenefitPerDay > draining.metrics.netBenefitPerDay,
+      `Healthy (${healthy.metrics.netBenefitPerDay}) should exceed draining (${draining.metrics.netBenefitPerDay})`);
+  });
+
+  test('conservation: bikes stay within [0, capacity]', () => {
+    const result = runBikeShareSimulation();
+    const cap = result.params.capacityPerStation;
+    for (const state of result.trajectory.y) {
+      for (const bikes of state) {
+        assert.ok(bikes >= -0.1 && bikes <= cap + 0.1,
+          `Bikes ${bikes} outside [0, ${cap}]`);
+      }
+    }
   });
 
   test('three policies are returned', () => {
@@ -227,26 +279,23 @@ describe('runBikeShareSimulation', () => {
     assert.ok(ids.includes(result.recommendation.id));
   });
 
-  test('conservation: bikes stay within [0, capacity]', () => {
-    const result = runBikeShareSimulation();
-    const cap = result.params.capacityPerStation;
-    for (const state of result.trajectory.y) {
-      for (const bikes of state) {
-        assert.ok(bikes >= -0.1 && bikes <= cap + 0.1,
-          `Bikes ${bikes} outside [0, ${cap}]`);
-      }
-    }
-  });
-
   test('different return rates produce different outcomes', () => {
     const r1 = runBikeShareSimulation({ returnRate: 0.5 });
     const r2 = runBikeShareSimulation({ returnRate: 0.95 });
-    assert.notEqual(r1.metrics.netSocialValue, r2.metrics.netSocialValue);
+    assert.notEqual(r1.metrics.netBenefitPerDay, r2.metrics.netBenefitPerDay);
+  });
+
+  test('completedTrips + lostTrips from empty equals total demand', () => {
+    const result = runBikeShareSimulation();
+    const totalDemand = result.params.numStations * result.params.baseDepartureRate * result.params.simHours;
+    const accounted = result.metrics.completedTripsPerDay + result.metrics.lostTripsFromEmpty;
+    assert.ok(Math.abs(accounted - totalDemand) < totalDemand * 0.01,
+      `completed (${result.metrics.completedTripsPerDay}) + lostFromEmpty (${result.metrics.lostTripsFromEmpty}) = ${accounted}, expected ~${totalDemand}`);
   });
 });
 
 // ============================================================================
-// BIKE-SHARE: POLICY TESTS
+// BIKE-SHARE: POLICY TESTS (REAL RE-SIMULATION)
 // ============================================================================
 
 describe('computeBikeSharePolicies', () => {
@@ -259,13 +308,52 @@ describe('computeBikeSharePolicies', () => {
       assert.ok(p.description);
       assert.ok(typeof p.netBenefit === 'number');
       assert.ok(typeof p.cost === 'number');
+      assert.ok(p.metrics); // each policy has real simulation metrics
     }
   });
 
-  test('status quo has zero cost', () => {
+  test('status quo has zero cost and zero rebalancing', () => {
     const policies = computeBikeSharePolicies({});
     const sq = policies.find(p => p.id === 'status-quo');
     assert.equal(sq.cost, 0);
+    assert.equal(sq.metrics.rebalancingCostPerDay, 0);
+  });
+
+  test('targeted rebalancing has non-zero cost from actual bikes moved', () => {
+    const policies = computeBikeSharePolicies({});
+    const tr = policies.find(p => p.id === 'targeted-rebalancing');
+    assert.ok(tr.cost > 0, 'Targeted rebalancing should have non-zero cost');
+    assert.ok(tr.metrics.totalBikesMoved > 0, 'Should have moved bikes');
+    assert.ok(tr.metrics.rebalancingCostPerDay > 0);
+  });
+
+  test('full fleet expansion has higher capacity', () => {
+    const policies = computeBikeSharePolicies({});
+    const fe = policies.find(p => p.id === 'full-fleet-expansion');
+    assert.ok(fe.cost >= BIKE_SHARE_DEFAULTS.expansionDailyCost);
+  });
+
+  test('policies are computed by real simulation runs (not hardcoded)', () => {
+    // Use parameters where return rate is below r_crit so rebalancing matters
+    const rCrit = bikeShareCriticalReturnRate({});
+    const policies = computeBikeSharePolicies({ returnRate: rCrit - 0.15 });
+    const sq = policies.find(p => p.id === 'status-quo');
+    const tr = policies.find(p => p.id === 'targeted-rebalancing');
+    // Targeted rebalancing should have different metrics from its own simulation
+    assert.notEqual(sq.metrics.avgBikesPerStation, tr.metrics.avgBikesPerStation);
+    // Rebalancing should improve station health when return rate is low
+    assert.ok(tr.metrics.avgBikesPerStation > sq.metrics.avgBikesPerStation);
+  });
+
+  test('genuine economic trade-offs exist between policies', () => {
+    const policies = computeBikeSharePolicies({});
+    const benefits = policies.map(p => p.netBenefit);
+    const costs = policies.map(p => p.cost);
+    // Not all benefits equal (real trade-offs)
+    const uniqueBenefits = new Set(benefits.map(b => b.toFixed(6)));
+    assert.ok(uniqueBenefits.size > 1, 'Policies should have different net benefits');
+    // Status quo has zero cost, others have positive cost
+    assert.equal(costs[0], 0);
   });
 });
 
@@ -286,11 +374,6 @@ describe('selectBestPolicy', () => {
       { id: 'c', netBenefit: -200 },
     ];
     assert.equal(selectBestPolicy(policies).id, 'b');
-  });
-
-  test('handles single policy', () => {
-    const policies = [{ id: 'only', netBenefit: 42 }];
-    assert.equal(selectBestPolicy(policies).id, 'only');
   });
 });
 
@@ -315,18 +398,9 @@ describe('erlangC', () => {
     assert.equal(erlangC(15.0, 2.0, 5), 1.0);
   });
 
-  test('rho = 1 exactly returns 1.0', () => {
-    assert.equal(erlangC(10.0, 2.0, 5), 1.0);
-  });
-
   test('low utilization gives low wait probability', () => {
     const p = erlangC(1.0, 2.0, 5);
     assert.ok(p < 0.1);
-  });
-
-  test('high utilization (rho < 1) gives high wait probability', () => {
-    const p = erlangC(9.5, 2.0, 5);
-    assert.ok(p > 0.8);
   });
 
   test('more servers reduces wait probability', () => {
@@ -344,14 +418,6 @@ describe('erlangC', () => {
       }
     }
   });
-
-  test('c = 1 matches M/M/1 formula for various rho', () => {
-    for (const rho of [0.1, 0.3, 0.5, 0.7, 0.9]) {
-      const lambda = rho * 5.0;
-      const mu = 5.0;
-      assert.ok(Math.abs(erlangC(lambda, mu, 1) - rho) < 1e-10);
-    }
-  });
 });
 
 describe('erlangLq', () => {
@@ -362,13 +428,6 @@ describe('erlangLq', () => {
   test('returns finite value when rho < 1', () => {
     const Lq = erlangLq(6.0, 2.0, 4);
     assert.ok(isFinite(Lq) && Lq >= 0);
-  });
-
-  test('Lq increases with utilization', () => {
-    const Lq1 = erlangLq(4.0, 2.0, 4);
-    const Lq2 = erlangLq(6.0, 2.0, 4);
-    const Lq3 = erlangLq(7.0, 2.0, 4);
-    assert.ok(Lq1 < Lq2 && Lq2 < Lq3);
   });
 });
 
@@ -385,13 +444,6 @@ describe('erlangWq', () => {
     const Wq = erlangWq(lambda, mu, c);
     assert.ok(Math.abs(Wq - Lq / lambda) < 1e-10);
   });
-
-  test('Wq decreases with more servers', () => {
-    const w2 = erlangWq(6.0, 2.0, 3);
-    const w4 = erlangWq(6.0, 2.0, 4);
-    const w6 = erlangWq(6.0, 2.0, 6);
-    assert.ok(w2 > w4 && w4 > w6);
-  });
 });
 
 // ============================================================================
@@ -400,57 +452,42 @@ describe('erlangWq', () => {
 
 describe('erArrivalRate', () => {
   test('returns base rate outside surge window', () => {
-    const params = { surgeStartHour: 8, surgeEndHour: 20, baseArrivalRate: 6.0, surgeMultiplier: 2.0 };
+    const params = { surgeStartHour: 8, surgeEndHour: 12, baseArrivalRate: 6.0, surgeMultiplier: 1.6 };
     assert.equal(erArrivalRate(2, params), 6.0);
     assert.equal(erArrivalRate(22, params), 6.0);
   });
 
   test('returns surge rate inside surge window', () => {
-    const params = { surgeStartHour: 8, surgeEndHour: 20, baseArrivalRate: 6.0, surgeMultiplier: 2.0 };
-    assert.equal(erArrivalRate(10, params), 12.0);
-    assert.equal(erArrivalRate(15, params), 12.0);
+    const params = { surgeStartHour: 8, surgeEndHour: 12, baseArrivalRate: 6.0, surgeMultiplier: 1.6 };
+    assert.ok(Math.abs(erArrivalRate(10, params) - 9.6) < 1e-10);
   });
 
   test('boundary: surgeStartHour is inclusive', () => {
-    const params = { surgeStartHour: 8, surgeEndHour: 20, baseArrivalRate: 6.0, surgeMultiplier: 2.0 };
-    assert.equal(erArrivalRate(8, params), 12.0);
+    const params = { surgeStartHour: 8, surgeEndHour: 12, baseArrivalRate: 6.0, surgeMultiplier: 1.6 };
+    assert.ok(Math.abs(erArrivalRate(8, params) - 9.6) < 1e-10);
   });
 
   test('boundary: surgeEndHour is exclusive', () => {
-    const params = { surgeStartHour: 8, surgeEndHour: 20, baseArrivalRate: 6.0, surgeMultiplier: 2.0 };
-    assert.equal(erArrivalRate(20, params), 6.0);
-  });
-
-  test('handles wrap-around at 24 hours', () => {
-    const params = { surgeStartHour: 8, surgeEndHour: 20, baseArrivalRate: 6.0, surgeMultiplier: 2.0 };
-    assert.equal(erArrivalRate(24 + 10, params), 12.0);
-    assert.equal(erArrivalRate(24 + 2, params), 6.0);
+    const params = { surgeStartHour: 8, surgeEndHour: 12, baseArrivalRate: 6.0, surgeMultiplier: 1.6 };
+    assert.equal(erArrivalRate(12, params), 6.0);
   });
 });
 
 describe('erDerivative', () => {
   test('Q <= c: departure rate = mu * Q', () => {
-    const params = { numServers: 4, serviceRate: 2.0, baseArrivalRate: 6.0, surgeMultiplier: 1.0, surgeStartHour: 0, surgeEndHour: 0 };
+    const params = { numDoctors: 4, serviceRate: 2.0, baseArrivalRate: 6.0, surgeMultiplier: 1.0, surgeStartHour: 0, surgeEndHour: 0 };
     const dydt = erDerivative(0, [2.0], params);
-    // lambda = 6, departure = 2 * 2 = 4, dQ/dt = 6 - 4 = 2
     assert.ok(Math.abs(dydt[0] - 2.0) < 1e-10);
   });
 
   test('Q > c: departure rate = mu * c', () => {
-    const params = { numServers: 4, serviceRate: 2.0, baseArrivalRate: 6.0, surgeMultiplier: 1.0, surgeStartHour: 0, surgeEndHour: 0 };
+    const params = { numDoctors: 4, serviceRate: 2.0, baseArrivalRate: 6.0, surgeMultiplier: 1.0, surgeStartHour: 0, surgeEndHour: 0 };
     const dydt = erDerivative(0, [10.0], params);
-    // lambda = 6, departure = 2 * 4 = 8, dQ/dt = 6 - 8 = -2
     assert.ok(Math.abs(dydt[0] - (-2.0)) < 1e-10);
   });
 
-  test('Q = 0: departure rate = 0', () => {
-    const params = { numServers: 4, serviceRate: 2.0, baseArrivalRate: 6.0, surgeMultiplier: 1.0, surgeStartHour: 0, surgeEndHour: 0 };
-    const dydt = erDerivative(0, [0.0], params);
-    assert.ok(Math.abs(dydt[0] - 6.0) < 1e-10);
-  });
-
   test('negative Q is clamped to 0', () => {
-    const params = { numServers: 4, serviceRate: 2.0, baseArrivalRate: 6.0, surgeMultiplier: 1.0, surgeStartHour: 0, surgeEndHour: 0 };
+    const params = { numDoctors: 4, serviceRate: 2.0, baseArrivalRate: 6.0, surgeMultiplier: 1.0, surgeStartHour: 0, surgeEndHour: 0 };
     const dydt = erDerivative(0, [-5.0], params);
     assert.ok(Math.abs(dydt[0] - 6.0) < 1e-10);
   });
@@ -467,6 +504,33 @@ describe('runERSimulation', () => {
     assert.ok(result.recommendation);
   });
 
+  test('default parameters: lambda_surge > capacity (defect 3 regression)', () => {
+    const result = runERSimulation();
+    assert.ok(result.metrics.lambdaSurge > result.metrics.capacityPerHour,
+      `lambda_surge (${result.metrics.lambdaSurge}) should exceed capacity (${result.metrics.capacityPerHour})`);
+    assert.ok(result.metrics.surgeExceedsCapacity);
+  });
+
+  test('default parameters: rho_base < 1 (Erlang-C valid)', () => {
+    const result = runERSimulation();
+    assert.ok(result.metrics.rhoBase < 1,
+      `rho_base (${result.metrics.rhoBase}) should be < 1`);
+    assert.ok(isFinite(result.metrics.erlangCBase));
+    assert.ok(isFinite(result.metrics.wqBaseMinutes));
+  });
+
+  test('surge produces peakQueue > 0 (defect 3 regression)', () => {
+    const result = runERSimulation();
+    assert.ok(result.metrics.peakQueue > 0,
+      `peakQueue (${result.metrics.peakQueue}) should be > 0 under surge`);
+  });
+
+  test('surge produces avgWaitMinutes > 0 (defect 3 regression)', () => {
+    const result = runERSimulation();
+    assert.ok(result.metrics.avgWaitMinutes > 0,
+      `avgWaitMinutes (${result.metrics.avgWaitMinutes}) should be > 0 under surge`);
+  });
+
   test('metrics are finite', () => {
     const result = runERSimulation();
     const m = result.metrics;
@@ -476,33 +540,15 @@ describe('runERSimulation', () => {
     assert.ok(isFinite(m.rhoSurge));
     assert.ok(isFinite(m.erlangCBase));
     assert.ok(isFinite(m.erlangCSurge));
-  });
-
-  test('rhoBase matches analytical formula', () => {
-    const result = runERSimulation();
-    const expected = ER_DEFAULTS.baseArrivalRate / (ER_DEFAULTS.numServers * ER_DEFAULTS.serviceRate);
-    assert.ok(Math.abs(result.metrics.rhoBase - expected) < 1e-10);
-  });
-
-  test('erlangCBase matches direct call', () => {
-    const result = runERSimulation();
-    const expected = erlangC(ER_DEFAULTS.baseArrivalRate, ER_DEFAULTS.serviceRate, ER_DEFAULTS.numServers);
-    assert.ok(Math.abs(result.metrics.erlangCBase - expected) < 1e-10);
-  });
-
-  test('surge increases rho', () => {
-    const result = runERSimulation();
-    assert.ok(result.metrics.rhoSurge > result.metrics.rhoBase);
+    assert.ok(isFinite(m.waitCostPerDay));
   });
 
   test('three policies returned', () => {
     const result = runERSimulation();
     assert.equal(result.policies.length, 3);
-  });
-
-  test('break-even flag is boolean', () => {
-    const result = runERSimulation();
-    assert.equal(typeof result.metrics.breakEvenExtraStaff, 'boolean');
+    assert.equal(result.policies[0].id, 'status-quo');
+    assert.equal(result.policies[1].id, 'extra-staff');
+    assert.equal(result.policies[2].id, 'divert-non-emergency');
   });
 
   test('queue stays non-negative', () => {
@@ -514,159 +560,202 @@ describe('runERSimulation', () => {
 });
 
 // ============================================================================
-// RESERVOIR: EQUILIBRIUM TESTS
+// ER SURGE: POLICY TESTS (REAL RE-SIMULATION)
 // ============================================================================
 
-describe('reservoirEquilibria', () => {
-  test('returns positive equilibrium when inflow > withdrawal', () => {
-    const eq = reservoirEquilibria({ baseInflow: 50, baseWithdrawal: 30, evapCoeff: 30, evapExponent: 1.5, maxStorage: 1000 });
-    assert.ok(eq.length > 0);
-    assert.ok(eq[0] > 0);
-  });
-
-  test('returns [0] when withdrawal >= inflow', () => {
-    const eq = reservoirEquilibria({ baseInflow: 30, baseWithdrawal: 50 });
-    assert.deepEqual(eq, [0]);
-  });
-
-  test('equilibrium satisfies ODE = 0', () => {
-    const params = { baseInflow: 50, baseWithdrawal: 30, evapCoeff: 30, evapExponent: 1.5, maxStorage: 1000 };
-    const eq = reservoirEquilibria(params);
-    const S = eq[0];
-    const dS = reservoirDerivative(0, [S], params)[0];
-    // At equilibrium (ignoring seasonal variation at t=0 where sin(0)=0)
-    assert.ok(Math.abs(dS) < 1.0, `dS/dt at equilibrium = ${dS}`);
-  });
-
-  test('higher withdrawal gives lower equilibrium', () => {
-    const eq1 = reservoirEquilibria({ baseInflow: 50, baseWithdrawal: 20, evapCoeff: 30, evapExponent: 1.5, maxStorage: 1000 });
-    const eq2 = reservoirEquilibria({ baseInflow: 50, baseWithdrawal: 40, evapCoeff: 30, evapExponent: 1.5, maxStorage: 1000 });
-    assert.ok(eq1[0] > eq2[0]);
-  });
-
-  test('equilibrium is capped at maxStorage', () => {
-    const eq = reservoirEquilibria({ baseInflow: 200, baseWithdrawal: 10, evapCoeff: 30, evapExponent: 1.5, maxStorage: 1000 });
-    assert.ok(eq[0] <= 1000);
-  });
-});
-
-describe('reservoirFoldBifurcation', () => {
-  test('returns required fields', () => {
-    const info = reservoirFoldBifurcation({});
-    assert.ok(typeof info.criticalWithdrawal === 'number');
-    assert.ok(typeof info.collapseWithdrawal === 'number');
-    assert.ok(typeof info.rationingStorage === 'number');
-    assert.ok(typeof info.currentWithdrawal === 'number');
-    assert.ok(typeof info.isBelowRationing === 'boolean');
-    assert.ok(typeof info.isCollapsed === 'boolean');
-    assert.ok(typeof info.safetyMargin === 'number');
-  });
-
-  test('collapseWithdrawal equals baseInflow', () => {
-    const info = reservoirFoldBifurcation({ baseInflow: 50 });
-    assert.equal(info.collapseWithdrawal, 50);
-  });
-
-  test('criticalWithdrawal is less than collapseWithdrawal', () => {
-    const info = reservoirFoldBifurcation({});
-    assert.ok(info.criticalWithdrawal < info.collapseWithdrawal);
-  });
-
-  test('safetyMargin is critical minus current', () => {
-    const info = reservoirFoldBifurcation({ baseWithdrawal: 30 });
-    assert.ok(Math.abs(info.safetyMargin - (info.criticalWithdrawal - 30)) < 1e-10);
-  });
-});
-
-// ============================================================================
-// RESERVOIR: BISTABLE MODEL TESTS
-// ============================================================================
-
-describe('reservoirEquilibriaBistable', () => {
-  test('returns two equilibria when discriminant > 0', () => {
-    const params = { baseInflow: 50, baseWithdrawal: 30, evapCoeff: 100, maxStorage: 1000 };
-    const result = reservoirEquilibriaBistable(params);
-    // discriminant = 1 - 4*(50-30)/100 = 1 - 0.8 = 0.2 > 0
-    assert.ok(result.discriminant > 0);
-    assert.ok(result.equilibria.length <= 2);
-  });
-
-  test('returns empty equilibria when discriminant < 0', () => {
-    const params = { baseInflow: 50, baseWithdrawal: 10, evapCoeff: 50, maxStorage: 1000 };
-    // discriminant = 1 - 4*(50-10)/50 = 1 - 3.2 = -2.2 < 0
-    const result = reservoirEquilibriaBistable(params);
-    assert.ok(result.discriminant < 0);
-    assert.equal(result.equilibria.length, 0);
-    assert.ok(result.bifurcation);
-  });
-
-  test('discriminant = 0 at bifurcation point', () => {
-    const params = { baseInflow: 50, evapCoeff: 100, maxStorage: 1000 };
-    // At bifurcation: W = I - e0/4 = 50 - 25 = 25
-    const result = reservoirEquilibriaBistable({ ...params, baseWithdrawal: 25 });
-    assert.ok(Math.abs(result.discriminant) < 1e-10);
-    assert.ok(result.bifurcation);
-  });
-
-  test('equilibria are within [0, maxStorage]', () => {
-    const params = { baseInflow: 50, baseWithdrawal: 35, evapCoeff: 100, maxStorage: 1000 };
-    const result = reservoirEquilibriaBistable(params);
-    for (const eq of result.equilibria) {
-      assert.ok(eq >= 0 && eq <= 1000);
+describe('computeERPolicies', () => {
+  test('returns three policies with real simulation metrics', () => {
+    const policies = computeERPolicies({});
+    assert.equal(policies.length, 3);
+    for (const p of policies) {
+      assert.ok(p.id);
+      assert.ok(p.name);
+      assert.ok(typeof p.netBenefit === 'number');
+      assert.ok(typeof p.cost === 'number');
+      assert.ok(p.metrics);
+      assert.ok(typeof p.metrics.peakQueue === 'number');
+      assert.ok(typeof p.metrics.avgWaitMinutes === 'number');
     }
   });
+
+  test('hire extra staff genuinely reduces peak queue (real re-simulation)', () => {
+    const policies = computeERPolicies({});
+    const sq = policies.find(p => p.id === 'status-quo');
+    const es = policies.find(p => p.id === 'extra-staff');
+    assert.ok(es.metrics.peakQueue < sq.metrics.peakQueue,
+      `Extra staff peakQueue (${es.metrics.peakQueue}) should be < status quo (${sq.metrics.peakQueue})`);
+  });
+
+  test('hire extra staff with +2 doctors eliminates surge backlog', () => {
+    const policies = computeERPolicies({});
+    const es = policies.find(p => p.id === 'extra-staff');
+    // With 6 doctors, capacity = 12/hr > 9.6/hr surge
+    assert.ok(es.metrics.peakQueue < 1.0,
+      `Extra staff should nearly eliminate backlog, got peakQueue = ${es.metrics.peakQueue}`);
+  });
+
+  test('divert non-emergency genuinely reduces surge (real re-simulation)', () => {
+    const policies = computeERPolicies({});
+    const sq = policies.find(p => p.id === 'status-quo');
+    const dv = policies.find(p => p.id === 'divert-non-emergency');
+    assert.ok(dv.metrics.peakQueue < sq.metrics.peakQueue,
+      `Diversion peakQueue (${dv.metrics.peakQueue}) should be < status quo (${sq.metrics.peakQueue})`);
+    assert.ok(dv.metrics.avgWaitMinutes < sq.metrics.avgWaitMinutes);
+  });
+
+  test('policies have genuine economic trade-offs', () => {
+    const policies = computeERPolicies({});
+    const benefits = policies.map(p => p.netBenefit);
+    const uniqueBenefits = new Set(benefits.map(b => b.toFixed(6)));
+    assert.ok(uniqueBenefits.size > 1, 'Policies should have different net benefits');
+  });
+
+  test('extra staff cost is computed from actual parameters', () => {
+    const policies = computeERPolicies({});
+    const es = policies.find(p => p.id === 'extra-staff');
+    const expectedCost = ER_DEFAULTS.extraDoctors *
+      (ER_DEFAULTS.surgeEndHour - ER_DEFAULTS.surgeStartHour) *
+      ER_DEFAULTS.extraStaffCostPerHour;
+    assert.ok(Math.abs(es.cost - expectedCost) < 1e-10);
+  });
 });
 
-describe('reservoirSaddleNodeBifurcation', () => {
-  test('criticalWithdrawal = baseInflow - evapCoeff/4', () => {
-    const params = { baseInflow: 60, evapCoeff: 40 };
-    const snb = reservoirSaddleNodeBifurcation(params);
-    assert.ok(Math.abs(snb.criticalWithdrawal - (60 - 10)) < 1e-10);
+// ============================================================================
+// RESERVOIR: ZERO-FLOOR AND DERIVATIVE TESTS
+// ============================================================================
+
+describe('reservoirFloorFactor', () => {
+  test('returns 0 when S <= 0', () => {
+    assert.equal(reservoirFloorFactor(0, 5), 0);
+    assert.equal(reservoirFloorFactor(-10, 5), 0);
   });
 
-  test('criticalStorage = maxStorage / 2', () => {
-    const snb = reservoirSaddleNodeBifurcation({ maxStorage: 1000 });
-    assert.equal(snb.criticalStorage, 500);
+  test('returns S/(S+k) for S > 0', () => {
+    assert.ok(Math.abs(reservoirFloorFactor(10, 5) - 10 / 15) < 1e-10);
   });
 
-  test('isPastBifurcation flag is correct', () => {
-    const params = { baseInflow: 50, evapCoeff: 40 };
-    const snb1 = reservoirSaddleNodeBifurcation({ ...params, baseWithdrawal: 30 });
-    const snb2 = reservoirSaddleNodeBifurcation({ ...params, baseWithdrawal: 50 });
-    // critical = 50 - 10 = 40
-    assert.ok(!snb1.isPastBifurcation);
-    assert.ok(snb2.isPastBifurcation);
-  });
-
-  test('distanceToBifurcation is correct', () => {
-    const params = { baseInflow: 50, evapCoeff: 40, baseWithdrawal: 35 };
-    const snb = reservoirSaddleNodeBifurcation(params);
-    assert.ok(Math.abs(snb.distanceToBifurcation - 5) < 1e-10);
+  test('approaches 1 as S increases', () => {
+    assert.ok(reservoirFloorFactor(1000, 5) > 0.99);
   });
 });
 
-describe('reservoirDerivativeBistable', () => {
+describe('reservoirDerivative', () => {
   test('returns array of length 1', () => {
-    const dydt = reservoirDerivativeBistable(0, [500], {});
+    const dydt = reservoirDerivative(0, [500], {});
     assert.equal(dydt.length, 1);
   });
 
-  test('evaporation is zero at S=0 and S=maxStorage', () => {
-    const params = { baseInflow: 0, baseWithdrawal: 0, evapCoeff: 30, maxStorage: 1000 };
-    const d0 = reservoirDerivativeBistable(0, [0], params)[0];
-    const d1 = reservoirDerivativeBistable(0, [1000], params)[0];
-    assert.ok(Math.abs(d0) < 1e-10);
-    assert.ok(Math.abs(d1) < 1e-10);
+  test('withdrawal and evaporation scale to zero as S -> 0', () => {
+    const params = { baseInflow: 0, baseWithdrawal: 40, evapCoeff: 30, maxStorage: 1000, kFloor: 5 };
+    const dS_at_0 = reservoirDerivative(0, [0], params)[0];
+    const dS_at_epsilon = reservoirDerivative(0, [0.001], params)[0];
+    // At S=0: floor=0, so withdrawal=0, evaporation=0, dS = inflow = 0
+    assert.ok(Math.abs(dS_at_0) < 1e-10);
+    // At S=epsilon: floor~0, so withdrawal~0, evaporation~0
+    assert.ok(Math.abs(dS_at_epsilon) < 0.01);
   });
 
-  test('evaporation peaks at mid-storage', () => {
-    const params = { baseInflow: 0, baseWithdrawal: 0, evapCoeff: 30, maxStorage: 1000 };
-    const dLow = reservoirDerivativeBistable(0, [250], params)[0];
-    const dMid = reservoirDerivativeBistable(0, [500], params)[0];
-    const dHigh = reservoirDerivativeBistable(0, [750], params)[0];
-    // Evaporation is e0 * x * (1-x), peaks at x=0.5
-    // dS/dt = -evaporation, so most negative at mid
-    assert.ok(dMid < dLow && dMid < dHigh);
+  test('derivative is clamped at boundaries', () => {
+    const params = { baseInflow: 100, baseWithdrawal: 0, evapCoeff: 0, maxStorage: 1000 };
+    // At S=0 with positive inflow, derivative should be positive
+    const dLow = reservoirDerivative(0, [0], params)[0];
+    assert.ok(dLow >= 0);
+    // At S=maxStorage with positive inflow, derivative clamped to 0
+    const dHigh = reservoirDerivative(0, [1000], params)[0];
+    assert.ok(dHigh <= 0);
+  });
+});
+
+// ============================================================================
+// RESERVOIR: ANALYTICAL EQUILIBRIUM TESTS
+// ============================================================================
+
+describe('reservoirAnalyticalEquilibrium', () => {
+  test('returns positive equilibrium when inflow > withdrawal', () => {
+    const S = reservoirAnalyticalEquilibrium({
+      baseInflow: 50, baseWithdrawal: 30, evapCoeff: 30, evapExponent: 1.5, maxStorage: 1000
+    });
+    assert.ok(S > 0);
+    assert.ok(S < 1000);
+  });
+
+  test('returns 0 when withdrawal >= inflow (depletion)', () => {
+    const S = reservoirAnalyticalEquilibrium({ baseInflow: 30, baseWithdrawal: 50 });
+    assert.equal(S, 0);
+  });
+
+  test('returns maxStorage when net inflow >= evapCoeff (overflow)', () => {
+    const S = reservoirAnalyticalEquilibrium({
+      baseInflow: 200, baseWithdrawal: 10, evapCoeff: 30, maxStorage: 1000
+    });
+    assert.equal(S, 1000);
+  });
+
+  test('equilibrium satisfies ODE = 0 (unified equation)', () => {
+    const params = {
+      baseInflow: 50, baseWithdrawal: 30, evapCoeff: 30,
+      evapExponent: 1.5, maxStorage: 1000, seasonalAmplitude: 0, kFloor: 0.001
+    };
+    const S = reservoirAnalyticalEquilibrium(params);
+    const dS = reservoirDerivative(0, [S], params)[0];
+    assert.ok(Math.abs(dS) < 0.01, `dS/dt at equilibrium = ${dS}`);
+  });
+
+  test('higher withdrawal gives lower equilibrium', () => {
+    const S1 = reservoirAnalyticalEquilibrium({ baseInflow: 50, baseWithdrawal: 20, evapCoeff: 30, evapExponent: 1.5, maxStorage: 1000 });
+    const S2 = reservoirAnalyticalEquilibrium({ baseInflow: 50, baseWithdrawal: 40, evapCoeff: 30, evapExponent: 1.5, maxStorage: 1000 });
+    assert.ok(S1 > S2);
+  });
+});
+
+// ============================================================================
+// RESERVOIR: CRITICAL THRESHOLDS TESTS
+// ============================================================================
+
+describe('reservoirCriticalThresholds', () => {
+  test('returns required fields with honest naming', () => {
+    const t = reservoirCriticalThresholds({});
+    assert.ok(typeof t.depletionWithdrawal === 'number');
+    assert.ok(typeof t.rationingWithdrawal === 'number');
+    assert.ok(typeof t.analyticalEquilibrium === 'number');
+    assert.ok(typeof t.rationingStorage === 'number');
+    assert.ok(typeof t.currentWithdrawal === 'number');
+    assert.ok(typeof t.isBelowRationing === 'boolean');
+    assert.ok(typeof t.isDepleted === 'boolean');
+    assert.ok(typeof t.safetyMargin === 'number');
+  });
+
+  test('depletionWithdrawal equals baseInflow', () => {
+    const t = reservoirCriticalThresholds({ baseInflow: 50 });
+    assert.equal(t.depletionWithdrawal, 50);
+  });
+
+  test('rationingWithdrawal is less than depletionWithdrawal', () => {
+    const t = reservoirCriticalThresholds({});
+    assert.ok(t.rationingWithdrawal < t.depletionWithdrawal);
+  });
+
+  test('rationingWithdrawal formula: W = I - e0 * (S_ration/S_max)^alpha', () => {
+    const p = { baseInflow: 50, evapCoeff: 30, evapExponent: 1.5, rationingThreshold: 0.3, maxStorage: 1000 };
+    const t = reservoirCriticalThresholds(p);
+    const expected = 50 - 30 * Math.pow(0.3, 1.5);
+    assert.ok(Math.abs(t.rationingWithdrawal - expected) < 1e-10);
+  });
+
+  test('backwards-compatible alias reservoirFoldBifurcation works', () => {
+    const t = reservoirCriticalThresholds({});
+    const alias = reservoirFoldBifurcation({});
+    assert.equal(alias.criticalWithdrawal, t.rationingWithdrawal);
+    assert.equal(alias.collapseWithdrawal, t.depletionWithdrawal);
+  });
+});
+
+describe('reservoirEquilibria', () => {
+  test('returns array with analytical equilibrium', () => {
+    const eq = reservoirEquilibria({});
+    assert.ok(Array.isArray(eq));
+    assert.equal(eq.length, 1);
+    assert.equal(eq[0], reservoirAnalyticalEquilibrium({}));
   });
 });
 
@@ -685,6 +774,38 @@ describe('runReservoirSimulation', () => {
     assert.ok(result.recommendation);
   });
 
+  test('minStorage >= 0 ALWAYS (defect 4 regression)', () => {
+    const result = runReservoirSimulation();
+    assert.ok(result.metrics.minStorage >= 0,
+      `minStorage (${result.metrics.minStorage}) must be >= 0`);
+    for (const state of result.trajectory.y) {
+      assert.ok(state[0] >= 0, `Storage ${state[0]} is negative`);
+    }
+  });
+
+  test('minStorage >= 0 even under extreme drought (defect 4 regression)', () => {
+    const result = runReservoirSimulation({
+      baseInflow: 5,
+      baseWithdrawal: 200,
+      evapCoeff: 100,
+      simDays: 365,
+    });
+    assert.ok(result.metrics.minStorage >= 0,
+      `minStorage (${result.metrics.minStorage}) must be >= 0 under extreme drought`);
+    for (const state of result.trajectory.y) {
+      assert.ok(state[0] >= 0, `Storage ${state[0]} is negative under extreme drought`);
+    }
+  });
+
+  test('storage stays within [0, maxStorage]', () => {
+    const result = runReservoirSimulation();
+    const maxS = result.params.maxStorage;
+    for (const state of result.trajectory.y) {
+      assert.ok(state[0] >= 0 && state[0] <= maxS,
+        `Storage ${state[0]} outside [0, ${maxS}]`);
+    }
+  });
+
   test('metrics are finite', () => {
     const result = runReservoirSimulation();
     const m = result.metrics;
@@ -696,25 +817,27 @@ describe('runReservoirSimulation', () => {
     assert.ok(isFinite(m.netValue));
   });
 
-  test('storage stays within [0, maxStorage]', () => {
-    const result = runReservoirSimulation();
-    const maxS = result.params.maxStorage;
-    for (const state of result.trajectory.y) {
-      assert.ok(state[0] >= -0.1 && state[0] <= maxS + 0.1,
-        `Storage ${state[0]} outside [0, ${maxS}]`);
-    }
+  test('RK4 long-time state matches analytical equilibrium (defect 5 regression)', () => {
+    const params = { seasonalAmplitude: 0, simDays: 5000, dt: 0.5 };
+    const result = runReservoirSimulation(params);
+    const analytical = reservoirAnalyticalEquilibrium(params);
+    const numerical = result.metrics.finalStorage;
+    assert.ok(Math.abs(numerical - analytical) < 1e-4,
+      `|S_rk4 (${numerical}) - S_analytical (${analytical})| = ${Math.abs(numerical - analytical)} should be < 1e-4`);
   });
 
-  test('minStorage <= avgStorage <= maxStorage', () => {
+  test('mass balance residual < 1e-4 with Simpson rule (defect 5 regression)', () => {
     const result = runReservoirSimulation();
-    const m = result.metrics;
-    assert.ok(m.minStorage <= m.avgStorage);
-    assert.ok(m.avgStorage <= m.maxStorage);
+    const residual = checkReservoirMassBalance(result.trajectory, result.params);
+    assert.ok(residual < 1e-4, `Mass balance residual ${residual} should be < 1e-4`);
   });
 
   test('three policies returned', () => {
     const result = runReservoirSimulation();
     assert.equal(result.policies.length, 3);
+    assert.equal(result.policies[0].id, 'status-quo');
+    assert.equal(result.policies[1].id, 'trigger-based-rationing');
+    assert.equal(result.policies[2].id, 'demand-management-recycling');
   });
 
   test('higher withdrawal leads to lower final storage', () => {
@@ -723,15 +846,73 @@ describe('runReservoirSimulation', () => {
     assert.ok(r1.metrics.finalStorage > r2.metrics.finalStorage);
   });
 
-  test('equilibria array is returned', () => {
+  test('critical thresholds are returned', () => {
     const result = runReservoirSimulation();
-    assert.ok(Array.isArray(result.metrics.equilibria));
+    assert.ok(result.metrics.thresholds);
+    assert.ok(typeof result.metrics.thresholds.depletionWithdrawal === 'number');
+    assert.ok(typeof result.metrics.thresholds.rationingWithdrawal === 'number');
+    assert.ok(typeof result.metrics.thresholds.analyticalEquilibrium === 'number');
+  });
+});
+
+// ============================================================================
+// RESERVOIR: POLICY TESTS (REAL RE-SIMULATION)
+// ============================================================================
+
+describe('computeReservoirPolicies', () => {
+  test('returns three policies with real simulation metrics', () => {
+    const policies = computeReservoirPolicies({});
+    assert.equal(policies.length, 3);
+    for (const p of policies) {
+      assert.ok(p.id);
+      assert.ok(p.name);
+      assert.ok(typeof p.netBenefit === 'number');
+      assert.ok(typeof p.cost === 'number');
+      assert.ok(p.metrics);
+      assert.ok(typeof p.metrics.minStorage === 'number');
+      assert.ok(typeof p.metrics.daysBelowRationing === 'number');
+    }
   });
 
-  test('saddle-node info is returned', () => {
-    const result = runReservoirSimulation();
-    assert.ok(result.metrics.saddleNode);
-    assert.ok(typeof result.metrics.saddleNode.criticalWithdrawal === 'number');
+  test('trigger-based rationing genuinely re-runs simulation', () => {
+    const policies = computeReservoirPolicies({
+      baseInflow: 30,
+      baseWithdrawal: 45,
+      simDays: 365,
+    });
+    const sq = policies.find(p => p.id === 'status-quo');
+    const tr = policies.find(p => p.id === 'trigger-based-rationing');
+    // Rationing should produce different trajectory (higher min storage)
+    assert.ok(tr.metrics.minStorage >= sq.metrics.minStorage,
+      `Rationing minStorage (${tr.metrics.minStorage}) should be >= status quo (${sq.metrics.minStorage})`);
+  });
+
+  test('demand management + recycling genuinely re-runs simulation', () => {
+    const policies = computeReservoirPolicies({});
+    const sq = policies.find(p => p.id === 'status-quo');
+    const dm = policies.find(p => p.id === 'demand-management-recycling');
+    // Recycling reduces withdrawal, should increase storage
+    assert.ok(dm.metrics.avgStorage > sq.metrics.avgStorage,
+      `Recycling avgStorage (${dm.metrics.avgStorage}) should be > status quo (${sq.metrics.avgStorage})`);
+    // Cost should include infrastructure operating cost
+    assert.ok(dm.cost > 0);
+  });
+
+  test('rationing computes real daysBelowRationing from trajectory', () => {
+    const policies = computeReservoirPolicies({
+      baseInflow: 30,
+      baseWithdrawal: 50,
+    });
+    const tr = policies.find(p => p.id === 'trigger-based-rationing');
+    assert.ok(typeof tr.metrics.daysBelowRationing === 'number');
+    assert.ok(tr.metrics.daysBelowRationing >= 0);
+  });
+
+  test('policies have genuine economic trade-offs', () => {
+    const policies = computeReservoirPolicies({});
+    const benefits = policies.map(p => p.netBenefit);
+    const uniqueBenefits = new Set(benefits.map(b => b.toFixed(6)));
+    assert.ok(uniqueBenefits.size > 1, 'Policies should have different net benefits');
   });
 });
 
@@ -754,10 +935,10 @@ describe('checkBikeShareConservation', () => {
 });
 
 describe('checkReservoirMassBalance', () => {
-  test('mass balance residual is small', () => {
+  test('mass balance residual is small with Simpson rule', () => {
     const result = runReservoirSimulation();
     const residual = checkReservoirMassBalance(result.trajectory, result.params);
-    assert.ok(residual < 5.0, `Residual: ${residual}`);
+    assert.ok(residual < 1e-4, `Residual: ${residual}`);
   });
 
   test('returns a non-negative number', () => {

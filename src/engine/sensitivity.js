@@ -14,8 +14,8 @@ import {
   RESERVOIR_DEFAULTS,
   erlangC,
   erlangWq,
-  reservoirEquilibria,
-  reservoirSaddleNodeBifurcation,
+  reservoirAnalyticalEquilibrium,
+  reservoirCriticalThresholds,
   checkBikeShareConservation,
   checkReservoirMassBalance,
   bikeShareDerivative,
@@ -604,34 +604,34 @@ export function validateErlangC() {
 }
 
 /**
- * Validate reservoir equilibrium finder against numerical steady-state.
+ * Validate reservoir analytical equilibrium against numerical steady-state.
+ * Tests the ACTUAL simulated ODE: |S_rk4(T) - S_analytical| < 1e-4.
  */
 export function validateReservoirEquilibrium() {
   // Use constant inflow (no seasonal variation) for clean analytical comparison
-  const params = { ...RESERVOIR_DEFAULTS, seasonalAmplitude: 0 };
-  const analytical = reservoirEquilibria(params);
+  const params = { ...RESERVOIR_DEFAULTS, seasonalAmplitude: 0, _skipPolicies: true };
+  const analyticalSteadyState = reservoirAnalyticalEquilibrium(params);
 
-  // Run numerical simulation to steady state (long time)
-  const longParams = { ...params, simDays: 5000, dt: 1.0 };
-  const y0 = [params.maxStorage * 0.5];
-  const f = (t, y) => reservoirDerivative(t, y, longParams);
-  const result = integrateRK4(f, y0, 0, longParams.simDays, longParams.dt);
-  const numericalSteadyState = result.y[result.y.length - 1][0];
+  // Run numerical simulation to steady state (long time) using the
+  // same clamped integrator as runReservoirSimulation
+  const longParams = { ...params, simDays: 5000, dt: 0.5 };
+  const simResult = runReservoirSimulation(longParams);
+  const numericalSteadyState = simResult.metrics.finalStorage;
 
-  const analyticalSteadyState = analytical[0];
   const error = Math.abs(numericalSteadyState - analyticalSteadyState);
 
-  // Also validate saddle-node bifurcation point
-  const snb = reservoirSaddleNodeBifurcation(params);
+  // Also compute critical thresholds
+  const thresholds = reservoirCriticalThresholds(params);
 
   return {
     test: 'reservoir-equilibrium',
     analytical: analyticalSteadyState,
     numerical: numericalSteadyState,
     error,
-    relativeError: error / analyticalSteadyState,
-    saddleNodeCriticalWithdrawal: snb.criticalWithdrawal,
-    passed: error < 1.0, // within 1 acre-foot
+    relativeError: analyticalSteadyState > 0 ? error / analyticalSteadyState : 0,
+    depletionWithdrawal: thresholds.depletionWithdrawal,
+    rationingWithdrawal: thresholds.rationingWithdrawal,
+    passed: error < 1e-4,
   };
 }
 
@@ -650,7 +650,8 @@ export function validateBikeShareConservation() {
 }
 
 /**
- * Validate reservoir mass balance.
+ * Validate reservoir mass balance with Simpson's rule (O(h^4)).
+ * Residual must match RK4 precision (< 1e-4).
  */
 export function validateReservoirMassBalance() {
   const result = runReservoirSimulation();
@@ -659,7 +660,7 @@ export function validateReservoirMassBalance() {
   return {
     test: 'reservoir-mass-balance',
     maxResidual: residual,
-    passed: residual < 1.0, // within 1 acre-foot over 365 days
+    passed: residual < 1e-4,
   };
 }
 

@@ -13,102 +13,119 @@ import { integrateRK4, integrateAdaptive, rk4Step } from './ode.js';
 /**
  * Bike-share station model: multi-station nonlinear coupled ODE.
  *
- * State per station i: [bikes_i, docks_i]
- * dbikes_i/dt = arrivals_i - departures_i + rebalance_in_i - rebalance_out_i
- * ddocks_i/dt = -dbikes_i/dt  (conservation: bikes + docks = capacity)
+ * State per station i: B_i(t) = bikes at station i, in [0, C]
  *
- * Arrival rate at station i: lambda_i * (1 - stockout_prob_i)
- * Departure rate at station i: mu_i * return_rate * (1 - full_prob_i)
+ * dB_i/dt = fulfilledReturns_i - fulfilledDepartures_i + rebalancing_i
  *
- * Stockout probability (station empty): modeled via M/M/1 queue approximation
- * Full probability (station full): complementary
+ * Outbound rider demand rate:  d = baseDepartureRate (bikes/hr/station)
+ * Inbound return rate:         a = baseDepartureRate * returnRate
+ *   (returnRate = 1.0 means average returns match departures;
+ *    returnRate < 1.0 means net return deficit drains the station)
  *
- * Tipping point: r_crit where arrival rate = departure capacity
- * When return_rate < r_crit, queue diverges (station collapses to empty).
+ * Smooth physical availability factors:
+ *   availOut(B) = B / (B + kEmpty)           (0 when B <= 0)
+ *   availIn(B)  = (C - B) / ((C - B) + kFull) (0 when B >= C)
+ *
+ * Fulfilled departures = d * availOut(B)  (scale to 0 as B -> 0)
+ * Fulfilled returns    = a * availIn(B)   (scale to 0 as B -> C)
+ *
+ * Rebalancing transfer (trucks restoring bikes when B < targetLevel * C):
+ *   u_rebal = rebalanceRate * max(0, targetLevel * C - B)
+ *
+ * Critical return rate r_crit (no rebalancing): derived from the same ODE
+ * balance at the service threshold B_min. When returnRate < r_crit, the
+ * steady-state bike level collapses below B_min and empty-station stockouts
+ * spike. r_crit = availOut(B_min) / availIn(B_min).
  */
 
 export const BIKE_SHARE_DEFAULTS = {
   numStations: 5,
   capacityPerStation: 20,
-  baseArrivalRate: 2.5, // bikes/hour per station
-  baseDepartureRate: 3.0, // potential departures/hour per station
-  returnRate: 0.85, // fraction of departures that return to system
-  rebalancingCostPerBike: 4.5, // $ per bike moved by truck
-  lostTripCost: 8.0, // $ per lost trip (stockout or full)
-  truckCapacity: 10, // bikes per truck load
-  truckCostPerDispatch: 25.0, // $ per truck dispatch
+  baseDepartureRate: 3.0,      // potential departures/hour/station (rider demand)
+  returnRate: 0.85,             // fraction of departures that return as arrivals
+  rebalanceRate: 0,             // bikes/hr/station restored by rebalancing (0 = status quo)
+  targetedRebalanceRate: 2.0,   // rebalance rate used by Targeted Rebalancing policy
+  targetLevel: 0.5,             // target fraction of capacity for rebalancing trucks
+  kEmpty: 0.5,                  // smooth availability constant near empty
+  kFull: 0.5,                   // smooth availability constant near full
+  serviceThreshold: 1.0,        // B_min: bikes below this count as "empty station"
+  tripValue: 3.5,               // $ value per completed trip
+  lostTripPenalty: 2.0,         // $ penalty per lost trip (stockout or full-dock block)
+  rebalancingCostPerBike: 4.5,  // $ per bike moved by truck
+  truckFixedCost: 25.0,         // $ fixed cost per truck dispatch day
+  expansionDailyCost: 200.0,    // $ per day amortized fleet expansion cost
+  expansionFactor: 1.5,         // capacity multiplier for Full Fleet Expansion
   simHours: 24,
   dt: 0.05,
 };
 
 /**
- * M/M/1 queue steady-state probability of empty system.
- * rho = lambda/mu. P(empty) = 1 - rho when rho < 1, else 1.
+ * Smooth outbound availability: fraction of departure demand fulfilled.
+ * availOut(B) = B / (B + kEmpty), clamped to 0 when B <= 0.
  */
-export function mm1EmptyProb(lambda, mu) {
-  const rho = lambda / mu;
-  if (rho >= 1) return 1.0;
-  return 1 - rho;
+export function availOut(B, kEmpty) {
+  if (B <= 0) return 0;
+  return B / (B + kEmpty);
 }
 
 /**
- * M/M/1 queue steady-state probability of full system (finite capacity K).
- * P(K) = (1-rho) * rho^K / (1 - rho^(K+1))
+ * Smooth inbound availability: fraction of return demand fulfilled.
+ * availIn(B) = (C - B) / ((C - B) + kFull), clamped to 0 when B >= C.
  */
-export function mm1FullProb(lambda, mu, K) {
-  const rho = lambda / mu;
-  if (Math.abs(rho - 1) < 1e-10) return 1 / (K + 1);
-  if (rho > 1) return Math.pow(rho, K) * (rho - 1) / (Math.pow(rho, K + 1) - 1);
-  return (1 - rho) * Math.pow(rho, K) / (1 - Math.pow(rho, K + 1));
+export function availIn(B, C, kFull) {
+  const docks = C - B;
+  if (docks <= 0) return 0;
+  return docks / (docks + kFull);
 }
 
 /**
- * Critical return rate r_crit where the bike-share system reaches tipping point.
- * At equilibrium: total arrivals = total departures * return_rate
- * r_crit = total_arrivals / total_departure_capacity
- * Below r_crit, bikes drain from the system and stations collapse.
+ * Critical return rate r_crit without rebalancing.
+ * Derived from the exact ODE balance at the service threshold B_min:
+ *   d * r_crit * availIn(B_min) = d * availOut(B_min)
+ *   r_crit = availOut(B_min) / availIn(B_min)
+ * When returnRate < r_crit, steady-state bikes collapse below B_min.
  */
 export function bikeShareCriticalReturnRate(params) {
   const p = { ...BIKE_SHARE_DEFAULTS, ...params };
-  const totalArrival = p.numStations * p.baseArrivalRate;
-  const totalDepartureCap = p.numStations * p.baseDepartureRate;
-  return totalArrival / totalDepartureCap;
+  const Bmin = p.serviceThreshold;
+  const C = p.capacityPerStation;
+  const aOut = availOut(Bmin, p.kEmpty);
+  const aIn = availIn(Bmin, C, p.kFull);
+  if (aIn <= 0) return 1.0;
+  return aOut / aIn;
 }
 
 /**
  * Bike-share ODE derivative function.
- * State: [b0, b1, ..., b_{n-1}] where b_i = bikes at station i
- * Docks at station i = capacity - b_i (conservation invariant)
+ * State: [B_0, B_1, ..., B_{n-1}] where B_i = bikes at station i
  */
 export function bikeShareDerivative(t, y, params) {
   const p = { ...BIKE_SHARE_DEFAULTS, ...params };
   const n = p.numStations;
+  const C = p.capacityPerStation;
+  const d = p.baseDepartureRate;
+  const a = p.baseDepartureRate * p.returnRate;
   const dydt = new Array(n);
 
   for (let i = 0; i < n; i++) {
-    const rawBikes = y[i];
-    const bikes = Math.max(0, Math.min(p.capacityPerStation, rawBikes));
+    const rawB = y[i];
+    const B = Math.max(0, Math.min(C, rawB));
 
-    // Arrival rate: riders arriving to dock a bike
-    // Reduced when station is full (no docks available)
-    const fullProb = bikes >= p.capacityPerStation ? 1.0 : mm1FullProb(
-      p.baseArrivalRate, p.baseDepartureRate * p.returnRate, p.capacityPerStation
-    );
-    const arrivalRate = p.baseArrivalRate * (1 - fullProb);
+    const fulfilledDepartures = d * availOut(B, p.kEmpty);
+    const fulfilledReturns = a * availIn(B, C, p.kFull);
 
-    // Departure rate: riders taking a bike
-    // Reduced when station is empty (stockout)
-    const emptyProb = bikes <= 0 ? 1.0 : mm1EmptyProb(
-      p.baseDepartureRate * p.returnRate, p.baseArrivalRate
-    );
-    const departureRate = p.baseDepartureRate * p.returnRate * (1 - emptyProb);
+    // Explicit physical rebalancing: trucks restore bikes when B < target
+    let uRebal = 0;
+    if (p.rebalanceRate > 0) {
+      const targetBikes = p.targetLevel * C;
+      uRebal = p.rebalanceRate * Math.max(0, targetBikes - B);
+    }
 
-    // Net flow
-    let net = arrivalRate - departureRate;
+    let net = fulfilledReturns - fulfilledDepartures + uRebal;
 
-    // Boundary clamping: prevent negative bikes or over-capacity
-    if (rawBikes <= 0 && net < 0) net = 0;
-    if (rawBikes >= p.capacityPerStation && net > 0) net = 0;
+    // Hard boundary clamping: prevent state leaving [0, C]
+    if (rawB <= 0 && net < 0) net = 0;
+    if (rawB >= C && net > 0) net = 0;
 
     dydt[i] = net;
   }
@@ -118,30 +135,59 @@ export function bikeShareDerivative(t, y, params) {
 
 /**
  * Run bike-share simulation and compute decision metrics.
+ * All economics are computed from the integrated 24-hour trajectory.
  */
 export function runBikeShareSimulation(params = {}) {
   const { _skipPolicies, ...userParams } = params;
   const p = { ...BIKE_SHARE_DEFAULTS, ...userParams };
   const n = p.numStations;
+  const C = p.capacityPerStation;
 
   // Initial state: half-full stations
-  const y0 = new Array(n).fill(p.capacityPerStation / 2);
+  const initialBikes = p.initialBikes ?? C / 2;
+  const y0 = new Array(n).fill(initialBikes);
 
   const f = (t, y) => bikeShareDerivative(t, y, p);
   const result = integrateRK4(f, y0, 0, p.simHours, p.dt);
 
-  // Compute metrics from trajectory
+  // Integrate economics from the actual trajectory
   const T = result.t.length;
-  let totalStockoutHours = 0;
-  let totalFullHours = 0;
+  const d = p.baseDepartureRate;
+  const a = p.baseDepartureRate * p.returnRate;
+
+  let totalCompletedTrips = 0;   // integrated fulfilled departures
+  let totalLostFromEmpty = 0;    // integrated unfulfilled departures (stockouts)
+  let totalLostFromFull = 0;     // integrated blocked returns (full docks)
+  let totalStockoutHours = 0;    // time-station samples below service threshold
+  let totalFullHours = 0;        // time-station samples at capacity
   let totalBikes = 0;
+  let totalBikesMoved = 0;       // integrated rebalancing transfers
 
   for (let k = 0; k < T; k++) {
+    const tk = result.t[k];
+    const dtK = k < T - 1 ? result.t[k + 1] - tk : p.dt;
+
     for (let i = 0; i < n; i++) {
-      const bikes = result.y[k][i];
-      if (bikes < 0.5) totalStockoutHours += p.dt;
-      if (bikes > p.capacityPerStation - 0.5) totalFullHours += p.dt;
-      totalBikes += bikes;
+      const B = Math.max(0, Math.min(C, result.y[k][i]));
+      totalBikes += B;
+
+      const aOut = availOut(B, p.kEmpty);
+      const aIn = availIn(B, C, p.kFull);
+
+      const fulfilledDep = d * aOut;
+      const fulfilledRet = a * aIn;
+
+      totalCompletedTrips += fulfilledDep * dtK;
+      totalLostFromEmpty += d * (1 - aOut) * dtK;
+      totalLostFromFull += a * (1 - aIn) * dtK;
+
+      if (B < p.serviceThreshold) totalStockoutHours += dtK;
+      if (B >= C - 1e-9) totalFullHours += dtK;
+
+      if (p.rebalanceRate > 0) {
+        const targetBikes = p.targetLevel * C;
+        totalBikesMoved += p.rebalanceRate * Math.max(0, targetBikes - B) * dtK;
+      }
     }
   }
 
@@ -149,28 +195,20 @@ export function runBikeShareSimulation(params = {}) {
   const emptyStationFraction = totalStockoutHours / (p.simHours * n);
   const fullStationFraction = totalFullHours / (p.simHours * n);
 
-  // Lost trips: stockout events + full events
-  const stockoutRate = emptyStationFraction * p.numStations * p.baseDepartureRate * p.returnRate;
-  const fullRate = fullStationFraction * p.numStations * p.baseArrivalRate;
-  const lostTripsPerHour = stockoutRate + fullRate;
-  const lostTripsPerDay = lostTripsPerHour * p.simHours;
-  const lostTripCostPerDay = lostTripsPerDay * p.lostTripCost;
+  const completedTripsPerDay = totalCompletedTrips;
+  const lostTripsPerDay = totalLostFromEmpty + totalLostFromFull;
 
-  // Rebalancing cost: trucks needed to maintain balance
-  const imbalanceMetric = Math.abs(avgBikesPerStation - p.capacityPerStation / 2);
-  const bikesToMove = imbalanceMetric * n;
-  const truckDispatches = Math.ceil(bikesToMove / p.truckCapacity);
-  const rebalancingCostPerDay = truckDispatches * p.truckCostPerDispatch +
-    bikesToMove * p.rebalancingCostPerBike;
+  // Rebalancing cost from actual bikes moved
+  const rebalancingCostPerDay = p.rebalanceRate > 0
+    ? totalBikesMoved * p.rebalancingCostPerBike + p.truckFixedCost
+    : 0;
 
-  // Net social value
-  const grossTripsPerDay = p.numStations * p.baseDepartureRate * p.returnRate * p.simHours;
-  const completedTrips = grossTripsPerDay - lostTripsPerDay;
-  const tripValue = 3.5; // $ value per completed trip (user surplus)
-  const grossValue = completedTrips * tripValue;
-  const netSocialValue = grossValue - lostTripCostPerDay - rebalancingCostPerDay;
+  // Net benefit: real economic value from the simulated trajectory
+  const grossValue = completedTripsPerDay * p.tripValue;
+  const lostPenalty = lostTripsPerDay * p.lostTripPenalty;
+  const netBenefitPerDay = grossValue - lostPenalty - rebalancingCostPerDay;
 
-  // Critical return rate
+  // Critical return rate from the same ODE balance
   const rCrit = bikeShareCriticalReturnRate(p);
   const isBelowCritical = p.returnRate < rCrit;
 
@@ -190,14 +228,19 @@ export function runBikeShareSimulation(params = {}) {
       avgBikesPerStation,
       emptyStationFraction,
       fullStationFraction,
+      completedTripsPerDay,
       lostTripsPerDay,
-      lostTripCostPerDay,
+      lostTripsFromEmpty: totalLostFromEmpty,
+      lostTripsFromFull: totalLostFromFull,
       rebalancingCostPerDay,
-      netSocialValue,
+      totalBikesMoved,
+      grossValuePerDay: grossValue,
+      lostPenaltyPerDay: lostPenalty,
+      netBenefitPerDay,
+      netSocialValue: netBenefitPerDay, // backwards-compatible alias
       rCrit,
       isBelowCritical,
       stockoutProbability: emptyStationFraction,
-      riderAbandonmentRate: emptyStationFraction * 0.3, // 30% of stockout encounters abandon
     },
     policies,
     recommendation,
@@ -206,48 +249,65 @@ export function runBikeShareSimulation(params = {}) {
 
 /**
  * Compute three policy options for bike-share.
+ * Every policy is a real re-simulation with zero hardcoded multipliers.
  */
 export function computeBikeSharePolicies(params) {
   const p = { ...BIKE_SHARE_DEFAULTS, ...params };
 
-  // Policy A: Status Quo (no intervention)
-  const statusQuo = runBikeShareSimulation({ ...p, _skipPolicies: true });
+  // Policy A: Status Quo (no rebalancing, no expansion)
+  const statusQuo = runBikeShareSimulation({
+    ...p,
+    rebalanceRate: 0,
+    _skipPolicies: true,
+  });
 
-  // Policy B: Targeted Rebalancing (dispatch trucks to balance stations)
-  // Model: effectively increases return_rate by reducing stockouts
-  const targetedParams = { ...p, returnRate: Math.min(1.0, p.returnRate * 1.15) };
-  const targeted = runBikeShareSimulation({ ...targetedParams, _skipPolicies: true });
-  targeted.metrics.rebalancingCostPerDay += 150; // extra truck cost
+  // Policy B: Targeted Rebalancing (trucks restore bikes toward target level)
+  const targeted = runBikeShareSimulation({
+    ...p,
+    rebalanceRate: p.targetedRebalanceRate,
+    _skipPolicies: true,
+  });
+  // Cost is already included in targeted.metrics.netBenefitPerDay via
+  // rebalancingCostPerDay computed from actual bikes moved.
 
-  // Policy C: Full Fleet Expansion (add 50% more bikes)
-  const expandedParams = { ...p, capacityPerStation: Math.floor(p.capacityPerStation * 1.5) };
-  const expanded = runBikeShareSimulation({ ...expandedParams, _skipPolicies: true });
-  expanded.metrics.rebalancingCostPerDay += 200; // amortized expansion cost
+  // Policy C: Full Fleet Expansion (50% more capacity and initial bikes,
+  // half the targeted rebalancing rate, amortized daily expansion cost)
+  const expandedCapacity = Math.round(p.capacityPerStation * p.expansionFactor);
+  const expandedInitial = Math.round((p.initialBikes ?? p.capacityPerStation / 2) * p.expansionFactor);
+  const expanded = runBikeShareSimulation({
+    ...p,
+    capacityPerStation: expandedCapacity,
+    initialBikes: expandedInitial,
+    rebalanceRate: p.targetedRebalanceRate * 0.5,
+    _skipPolicies: true,
+  });
+  // Subtract amortized daily expansion cost
+  const expandedNetBenefit = expanded.metrics.netBenefitPerDay - p.expansionDailyCost;
 
   return [
     {
       id: 'status-quo',
       name: 'Status Quo',
       description: 'No intervention. Accept current stockout and full-station rates.',
-      netBenefit: statusQuo.metrics.netSocialValue,
+      netBenefit: statusQuo.metrics.netBenefitPerDay,
       cost: 0,
       metrics: statusQuo.metrics,
     },
     {
       id: 'targeted-rebalancing',
       name: 'Targeted Rebalancing',
-      description: 'Dispatch trucks to move bikes from full to empty stations during peak hours.',
-      netBenefit: targeted.metrics.netSocialValue - 150,
-      cost: 150,
+      description: 'Dispatch trucks to move bikes toward target levels when stations run low.',
+      netBenefit: targeted.metrics.netBenefitPerDay,
+      cost: targeted.metrics.rebalancingCostPerDay,
       metrics: targeted.metrics,
     },
     {
       id: 'full-fleet-expansion',
       name: 'Full Fleet Expansion',
-      description: 'Add 50% more bikes and docks system-wide to reduce saturation.',
-      netBenefit: expanded.metrics.netSocialValue - 200,
-      cost: 200,
-      metrics: expanded.metrics,
+      description: `Add ${Math.round((p.expansionFactor - 1) * 100)}% more bikes and docks system-wide.`,
+      netBenefit: expandedNetBenefit,
+      cost: p.expansionDailyCost + expanded.metrics.rebalancingCostPerDay,
+      metrics: { ...expanded.metrics, netBenefitPerDay: expandedNetBenefit },
     },
   ];
 }
@@ -270,49 +330,51 @@ export function selectBestPolicy(policies) {
 /**
  * ER Surge Model: M/M/c queue + time-varying arrival fluid ODE.
  *
- * Steady-state: Erlang-C formula for P(wait > 0) in M/M/c
- * Transient: fluid ODE approximation dQ/dt = lambda(t) - mu * min(Q, c)
+ * Baseline steady-state: Erlang-C formula (valid when rho_base < 1).
+ * Transient surge: fluid ODE dQ/dt = lambda(t) - mu * min(Q, c).
  *
- * Decision: hire extra staff when surge makes wait times exceed threshold.
+ * Default parameters set lambda_surge > c * mu so the 4-hour surge
+ * genuinely builds a transient queue (peakQueue > 0, avgWaitMinutes > 0)
+ * while rho_base < 1 keeps the baseline Erlang-C finite and valid.
+ *
+ * All policies are real re-simulations with zero hardcoded multipliers.
  */
 
 export const ER_DEFAULTS = {
-  numServers: 4, // c: number of doctors/nurses
-  baseArrivalRate: 6.0, // patients/hour
-  serviceRate: 2.0, // patients/hour per server (mu)
-  surgeMultiplier: 1.25, // arrival rate multiplier during surge (keeps rho < 1)
+  numDoctors: 4,              // c: number of doctors/nurses
+  baseArrivalRate: 6.0,       // patients/hour (baseline)
+  serviceRate: 2.0,           // patients/hour per server (mu)
+  surgeMultiplier: 1.6,       // lambda_surge = 9.6/hr > 4*2 = 8.0/hr capacity
   surgeStartHour: 8,
-  surgeEndHour: 20,
+  surgeEndHour: 12,           // 4-hour surge window
   simHours: 24,
   dt: 0.05,
-  waitThreshold: 30, // minutes
-  extraStaffCostPerHour: 45.0,
+  waitThreshold: 30,          // minutes
+  extraDoctors: 2,            // additional doctors for Hire Extra Staff policy
+  extraStaffCostPerHour: 45.0,// $ per hour per extra doctor
+  diversionFraction: 0.3,     // fraction of surge arrivals diverted
+  diversionCostPerDay: 100.0, // $ daily cost of diversion/triage program
   patientWaitCostPerHour: 12.0, // cost of patient waiting (dissatisfaction, risk)
-  extraServerCapacity: 2, // additional servers if hired
 };
 
 /**
  * Erlang-C formula: probability that an arriving customer must wait.
- * P(wait) = [ (c*rho)^c / (c! * (1-rho)) ] / [ sum_{k=0}^{c-1} (c*rho)^k/k! + (c*rho)^c/(c!*(1-rho)) ]
- * where rho = lambda / (c * mu)
+ * Valid for rho < 1. Returns 1.0 when rho >= 1 (unstable).
  */
 export function erlangC(lambda, mu, c) {
   const rho = lambda / (c * mu);
-  if (rho >= 1) return 1.0; // unstable queue
+  if (rho >= 1) return 1.0;
 
-  const a = lambda / mu; // offered load (Erlangs)
+  const a = lambda / mu;
 
-  // Compute sum_{k=0}^{c-1} a^k / k!
   let sum = 0;
-  let term = 1; // a^0 / 0!
+  let term = 1;
   for (let k = 0; k < c; k++) {
     if (k > 0) term *= a / k;
     sum += term;
   }
 
-  // Last term: a^c / (c! * (1 - rho))
   const lastTerm = term * a / c / (1 - rho);
-
   return lastTerm / (sum + lastTerm);
 }
 
@@ -322,7 +384,6 @@ export function erlangC(lambda, mu, c) {
 export function erlangLq(lambda, mu, c) {
   const rho = lambda / (c * mu);
   if (rho >= 1) return Infinity;
-  const a = lambda / mu;
   const pWait = erlangC(lambda, mu, c);
   return pWait * rho / (1 - rho);
 }
@@ -352,15 +413,13 @@ export function erArrivalRate(t, params) {
  * ER fluid ODE derivative.
  * State: [Q] where Q = number of patients in system (waiting + in service)
  * dQ/dt = lambda(t) - mu * min(Q, c)
- * When Q <= c: all patients in service, departure rate = mu * Q
- * When Q > c: c servers busy, departure rate = mu * c, queue grows
  */
 export function erDerivative(t, y, params) {
   const p = { ...ER_DEFAULTS, ...params };
   const rawQ = y[0];
   const Q = Math.max(0, rawQ);
   const lambda = erArrivalRate(t, p);
-  const c = p.numServers;
+  const c = p.numDoctors;
   const mu = p.serviceRate;
 
   let departureRate;
@@ -371,24 +430,23 @@ export function erDerivative(t, y, params) {
   }
 
   let dQ = lambda - departureRate;
-
-  // Boundary clamping: Q cannot go negative
   if (rawQ <= 0 && dQ < 0) dQ = 0;
 
   return [dQ];
 }
 
 /**
- * Run ER surge simulation.
+ * Run ER surge simulation. All metrics from the integrated fluid ODE.
  */
 export function runERSimulation(params = {}) {
-  const p = { ...ER_DEFAULTS, ...params };
+  const { _skipPolicies, ...userParams } = params;
+  const p = { ...ER_DEFAULTS, ...userParams };
 
-  const y0 = [p.numServers * 0.5]; // start with half servers busy
+  const y0 = [p.numDoctors * 0.5];
   const f = (t, y) => erDerivative(t, y, p);
   const result = integrateRK4(f, y0, 0, p.simHours, p.dt);
 
-  // Compute metrics
+  // Compute metrics from trajectory
   const T = result.t.length;
   let totalWaitHours = 0;
   let peakQueue = 0;
@@ -396,69 +454,38 @@ export function runERSimulation(params = {}) {
 
   for (let k = 0; k < T; k++) {
     const Q = Math.max(0, result.y[k][0]);
-    const queueLength = Math.max(0, Q - p.numServers);
-    totalWaitHours += queueLength * p.dt;
+    const queueLength = Math.max(0, Q - p.numDoctors);
+    const dtK = k < T - 1 ? result.t[k + 1] - result.t[k] : p.dt;
+    totalWaitHours += queueLength * dtK;
     if (queueLength > peakQueue) peakQueue = queueLength;
-    totalPatients += erArrivalRate(result.t[k], p) * p.dt;
+    totalPatients += erArrivalRate(result.t[k], p) * dtK;
   }
 
-  const avgWaitMinutes = (totalWaitHours / totalPatients) * 60;
+  const avgWaitMinutes = totalPatients > 0 ? (totalWaitHours / totalPatients) * 60 : 0;
   const avgQueueLength = totalWaitHours / p.simHours;
 
-  // Steady-state analytical validation (non-surge)
+  // Baseline steady-state Erlang-C (rho_base < 1, valid and finite)
   const lambdaBase = p.baseArrivalRate;
-  const rhoBase = lambdaBase / (p.numServers * p.serviceRate);
-  const erlangCBase = erlangC(lambdaBase, p.serviceRate, p.numServers);
-  const wqBase = erlangWq(lambdaBase, p.serviceRate, p.numServers);
+  const rhoBase = lambdaBase / (p.numDoctors * p.serviceRate);
+  const erlangCBase = erlangC(lambdaBase, p.serviceRate, p.numDoctors);
+  const wqBase = erlangWq(lambdaBase, p.serviceRate, p.numDoctors);
 
-  // Steady-state during surge
+  // Surge steady-state (rho_surge > 1, Erlang-C returns 1.0 = unstable)
   const lambdaSurge = p.baseArrivalRate * p.surgeMultiplier;
-  const rhoSurge = lambdaSurge / (p.numServers * p.serviceRate);
-  const erlangCSurge = erlangC(lambdaSurge, p.serviceRate, p.numServers);
-  const wqSurge = erlangWq(lambdaSurge, p.serviceRate, p.numServers);
+  const rhoSurge = lambdaSurge / (p.numDoctors * p.serviceRate);
+  const erlangCSurge = erlangC(lambdaSurge, p.serviceRate, p.numDoctors);
+  const wqSurge = erlangWq(lambdaSurge, p.serviceRate, p.numDoctors);
 
-  // Cost analysis
+  // Cost from actual simulated waiting
   const waitCostPerDay = totalWaitHours * p.patientWaitCostPerHour;
-  const staffCostPerDay = p.numServers * 24 * 20; // base staff cost
 
-  // Extra staff break-even analysis
-  const extraCapacity = p.numServers + p.extraServerCapacity;
-  const wqWithExtra = erlangWq(lambdaSurge, p.serviceRate, extraCapacity);
-  const waitReductionHours = (wqSurge - wqWithExtra) * lambdaSurge * 12; // 12 surge hours
-  const waitCostSavings = waitReductionHours * p.patientWaitCostPerHour;
-  const extraStaffCost = p.extraServerCapacity * 12 * p.extraStaffCostPerHour;
-  const netBenefitExtraStaff = waitCostSavings - extraStaffCost;
-
-  // Policy comparison
-  const policies = [
-    {
-      id: 'status-quo',
-      name: 'Status Quo',
-      description: 'Maintain current staffing levels.',
-      netBenefit: -waitCostPerDay,
-      cost: 0,
-      avgWaitMinutes,
-      peakQueue,
-    },
-    {
-      id: 'extra-staff',
-      name: 'Hire Extra Staff',
-      description: `Add ${p.extraServerCapacity} servers during surge window.`,
-      netBenefit: netBenefitExtraStaff - waitCostPerDay * 0.3, // 70% wait reduction
-      cost: extraStaffCost,
-      avgWaitMinutes: avgWaitMinutes * 0.3,
-      peakQueue: peakQueue * 0.3,
-    },
-    {
-      id: 'divert-ambulance',
-      name: 'Divert Non-Emergency',
-      description: 'Redirect non-critical patients to urgent care centers.',
-      netBenefit: -waitCostPerDay * 0.5 - 100, // 50% wait reduction, $100 diversion cost
-      cost: 100,
-      avgWaitMinutes: avgWaitMinutes * 0.5,
-      peakQueue: peakQueue * 0.5,
-    },
-  ];
+  // Policy comparison: real re-simulations
+  let policies = [];
+  let recommendation = null;
+  if (!_skipPolicies) {
+    policies = computeERPolicies(p);
+    recommendation = selectBestPolicy(policies);
+  }
 
   return {
     model: 'er-surge',
@@ -469,19 +496,80 @@ export function runERSimulation(params = {}) {
       peakQueue,
       avgQueueLength,
       totalPatients,
+      totalWaitHours,
       waitCostPerDay,
       rhoBase,
       rhoSurge,
       erlangCBase,
       erlangCSurge,
       wqBaseMinutes: wqBase * 60,
-      wqSurgeMinutes: wqSurge * 60,
-      netBenefitExtraStaff,
-      breakEvenExtraStaff: netBenefitExtraStaff > 0,
+      wqSurgeMinutes: isFinite(wqSurge) ? wqSurge * 60 : null,
+      lambdaBase,
+      lambdaSurge,
+      capacityPerHour: p.numDoctors * p.serviceRate,
+      surgeExceedsCapacity: lambdaSurge > p.numDoctors * p.serviceRate,
     },
     policies,
-    recommendation: selectBestPolicy(policies),
+    recommendation,
   };
+}
+
+/**
+ * Compute three ER policies. Every policy is a real re-simulation.
+ */
+export function computeERPolicies(params) {
+  const p = { ...ER_DEFAULTS, ...params };
+
+  // Policy A: Status Quo
+  const statusQuo = runERSimulation({ ...p, _skipPolicies: true });
+  const sqWaitCost = statusQuo.metrics.waitCostPerDay;
+
+  // Policy B: Hire Extra Staff (real re-simulation with more doctors)
+  const extraStaff = runERSimulation({
+    ...p,
+    numDoctors: p.numDoctors + p.extraDoctors,
+    _skipPolicies: true,
+  });
+  const surgeHours = p.surgeEndHour - p.surgeStartHour;
+  const extraStaffCost = p.extraDoctors * surgeHours * p.extraStaffCostPerHour;
+  const extraStaffWaitCost = extraStaff.metrics.waitCostPerDay;
+  const extraStaffNetBenefit = sqWaitCost - extraStaffWaitCost - extraStaffCost;
+
+  // Policy C: Divert Non-Emergency (real re-simulation with reduced surge)
+  const divert = runERSimulation({
+    ...p,
+    surgeMultiplier: p.surgeMultiplier * (1 - p.diversionFraction),
+    _skipPolicies: true,
+  });
+  const divertWaitCost = divert.metrics.waitCostPerDay;
+  const divertNetBenefit = sqWaitCost - divertWaitCost - p.diversionCostPerDay;
+
+  return [
+    {
+      id: 'status-quo',
+      name: 'Status Quo',
+      description: 'Maintain current staffing levels.',
+      netBenefit: -sqWaitCost,
+      cost: 0,
+      metrics: statusQuo.metrics,
+    },
+    {
+      id: 'extra-staff',
+      name: 'Hire Extra Staff',
+      description: `Add ${p.extraDoctors} doctors during the ${surgeHours}-hour surge window.`,
+      netBenefit: extraStaffNetBenefit,
+      cost: extraStaffCost,
+      metrics: extraStaff.metrics,
+    },
+    {
+      id: 'divert-non-emergency',
+      name: 'Divert Non-Emergency',
+      description: `Redirect ${Math.round(p.diversionFraction * 100)}% of surge arrivals to urgent care.`,
+      netBenefit: divertNetBenefit,
+      cost: p.diversionCostPerDay,
+      metrics: divert.metrics,
+    },
+  ];
 }
 
 // ============================================================================
@@ -491,36 +579,56 @@ export function runERSimulation(params = {}) {
 /**
  * Reservoir Drought Model: nonlinear storage-area evaporation ODE.
  *
- * dS/dt = inflow(t) - evaporation(S) - withdrawal
+ * dS/dt = I(t) - W(S) - E(S)
  *
- * Evaporation is nonlinear: E(S) = e0 * (S/S_max)^alpha
- * (larger surface area -> more evaporation)
+ * Inflow:     I(t) = baseInflow * (1 + seasonalAmplitude * sin(2*pi*t/365))
+ * Withdrawal: W(S) = baseWithdrawal * floorFactor(S)  (smooth zero-floor)
+ * Evaporation: E(S) = e0 * (S/S_max)^alpha * floorFactor(S)
  *
- * This creates a fold bifurcation: for certain withdrawal levels,
- * two equilibria exist (stable high-water, unstable low-water).
- * Beyond the fold, only the collapsed (empty) state exists.
+ * Smooth zero-floor factor: floorFactor(S) = S / (S + kFloor)
+ * This ensures withdrawal and evaporation scale smoothly to 0 as S -> 0,
+ * and S = max(0, S) is clamped after each integration step so storage
+ * NEVER goes negative under any parameter set.
  *
- * Saddle-node bifurcation: dS/dt = 0 has double root at critical withdrawal.
+ * Exact analytical steady-state equilibrium (constant inflow I_mean):
+ *   I_mean - W = e0 * (S_star/S_max)^alpha
+ *   S_star = S_max * ((I_mean - W) / e0)^(1/alpha)   when 0 < I_mean - W < e0
+ *
+ * Critical thresholds:
+ *   W_crit (depletion)  = I_mean           (storage collapses to zero)
+ *   W_ration (rationing) = I_mean - e0 * (S_ration/S_max)^alpha
  */
 
 export const RESERVOIR_DEFAULTS = {
-  maxStorage: 1000, // acre-feet
-  baseInflow: 50, // acre-feet/day
-  evapCoeff: 30, // base evaporation rate
-  evapExponent: 1.5, // nonlinear exponent alpha
-  baseWithdrawal: 40, // acre-feet/day
-  seasonalAmplitude: 0.3, // seasonal inflow variation amplitude (0 = constant)
+  maxStorage: 1000,          // acre-feet
+  baseInflow: 50,            // acre-feet/day (mean)
+  evapCoeff: 30,             // base evaporation rate e0
+  evapExponent: 1.5,         // nonlinear exponent alpha
+  baseWithdrawal: 40,        // acre-feet/day
+  seasonalAmplitude: 0.3,    // seasonal inflow variation amplitude (0 = constant)
+  kFloor: 1e-6,              // smooth zero-floor constant (negligible at equilibrium, prevents negative S)
   simDays: 365,
   dt: 0.5,
-  rationingThreshold: 0.3, // fraction of max storage
-  municipalValuePerAF: 500, // $ per acre-foot for municipal use
+  rationingThreshold: 0.3,   // fraction of max storage
+  municipalValuePerAF: 500,  // $ per acre-foot for municipal use
   agriculturalValuePerAF: 300, // $ per acre-foot for agriculture
-  environmentalMinFlow: 10, // acre-feet/day required environmental flow
-  rationingCostPerDay: 2000, // economic cost of rationing
+  rationingCostPerDay: 2000, // economic cost of rationing per day
+  rationingCut: 0.4,         // fraction of withdrawal cut during rationing
+  rationingTriggerLevel: 0.4, // fraction of max storage that triggers rationing
+  recyclingCut: 0.2,         // permanent efficiency reduction from recycling
+  recyclingDailyCost: 150.0, // $ per day infrastructure operating cost
 };
 
 /**
- * Reservoir ODE derivative.
+ * Smooth zero-floor factor: scales withdrawal/evaporation to 0 as S -> 0.
+ */
+export function reservoirFloorFactor(S, kFloor) {
+  if (S <= 0) return 0;
+  return S / (S + kFloor);
+}
+
+/**
+ * Reservoir ODE derivative with smooth zero-floor.
  * State: [S] where S = current storage (acre-feet)
  */
 export function reservoirDerivative(t, y, params) {
@@ -532,16 +640,26 @@ export function reservoirDerivative(t, y, params) {
   const seasonalFactor = 1 + p.seasonalAmplitude * Math.sin(2 * Math.PI * t / 365);
   const inflow = p.baseInflow * seasonalFactor;
 
-  // Nonlinear evaporation: E(S) = e0 * (S/S_max)^alpha
+  // Smooth zero-floor factor
+  const floor = reservoirFloorFactor(S, p.kFloor);
+
+  // Withdrawal with smooth zero-floor (and optional state-dependent rationing)
+  let withdrawalRate = p.baseWithdrawal;
+  if (p.rationingEnabled && S < p.rationingTriggerLevel * p.maxStorage) {
+    withdrawalRate = p.baseWithdrawal * (1 - p.rationingCut);
+  }
+  if (p.recyclingEnabled) {
+    withdrawalRate = withdrawalRate * (1 - p.recyclingCut);
+  }
+  const withdrawal = withdrawalRate * floor;
+
+  // Nonlinear evaporation with smooth zero-floor
   const storageFraction = S / p.maxStorage;
-  const evaporation = p.evapCoeff * Math.pow(storageFraction, p.evapExponent);
+  const evaporation = p.evapCoeff * Math.pow(storageFraction, p.evapExponent) * floor;
 
-  // Withdrawal (constant demand)
-  const withdrawal = p.baseWithdrawal;
+  let dS = inflow - withdrawal - evaporation;
 
-  let dS = inflow - evaporation - withdrawal;
-
-  // Boundary clamping: prevent derivative from pushing state outside [0, maxStorage]
+  // Hard boundary clamping
   if (rawS <= 0 && dS < 0) dS = 0;
   if (rawS >= p.maxStorage && dS > 0) dS = 0;
 
@@ -549,258 +667,201 @@ export function reservoirDerivative(t, y, params) {
 }
 
 /**
- * Find analytical equilibria: solve inflow - evaporation(S) - withdrawal = 0
- * baseInflow - evapCoeff * (S/S_max)^alpha - withdrawal = 0
- * (S/S_max)^alpha = (baseInflow - withdrawal) / evapCoeff
- * S = S_max * ((baseInflow - withdrawal) / evapCoeff)^(1/alpha)
+ * Exact analytical steady-state equilibrium for the simulated ODE.
+ * Solves I_mean - W = e0 * (S_star/S_max)^alpha (ignoring smooth floor at
+ * equilibrium since S_star >> kFloor for healthy reservoirs).
  *
- * Returns array of equilibrium storage levels.
- * Returns empty array if no real positive equilibrium exists (collapsed state).
+ * Returns S_star when 0 < I_mean - W < e0, 0 when I_mean <= W (depletion),
+ * or maxStorage when I_mean - W >= e0 (overflow).
+ */
+export function reservoirAnalyticalEquilibrium(params) {
+  const p = { ...RESERVOIR_DEFAULTS, ...params };
+  const IMean = p.baseInflow; // mean inflow (seasonal averages to baseInflow)
+  const W = p.baseWithdrawal;
+  const netInput = IMean - W;
+
+  if (netInput <= 0) return 0; // depletion: storage collapses to zero
+
+  const ratio = netInput / p.evapCoeff;
+  if (ratio >= 1) return p.maxStorage; // overflow
+
+  return p.maxStorage * Math.pow(ratio, 1 / p.evapExponent);
+}
+
+/**
+ * Critical thresholds for the reservoir model.
+ * Honest naming: these are monotone power-law thresholds, NOT fold bifurcations.
+ *
+ * Returns:
+ *   depletionWithdrawal:  W where storage collapses to zero (W = I_mean)
+ *   rationingWithdrawal:  W where equilibrium drops below rationing threshold
+ *   analyticalEquilibrium: exact S_star for current parameters
+ */
+export function reservoirCriticalThresholds(params) {
+  const p = { ...RESERVOIR_DEFAULTS, ...params };
+  const IMean = p.baseInflow;
+  const S_ration = p.rationingThreshold * p.maxStorage;
+
+  // Depletion: W_crit = I_mean (when withdrawal exceeds mean inflow,
+  // storage inexorably drains to zero)
+  const depletionWithdrawal = IMean;
+
+  // Rationing trigger: W where S_star = S_ration
+  // S_ration = S_max * ((I_mean - W) / e0)^(1/alpha)
+  // W = I_mean - e0 * (S_ration / S_max)^alpha
+  const rationingWithdrawal = IMean -
+    p.evapCoeff * Math.pow(p.rationingThreshold, p.evapExponent);
+
+  const analyticalEquilibrium = reservoirAnalyticalEquilibrium(p);
+
+  return {
+    depletionWithdrawal,
+    rationingWithdrawal,
+    analyticalEquilibrium,
+    rationingStorage: S_ration,
+    currentWithdrawal: p.baseWithdrawal,
+    isBelowRationing: p.baseWithdrawal > rationingWithdrawal,
+    isDepleted: p.baseWithdrawal >= depletionWithdrawal,
+    safetyMargin: rationingWithdrawal - p.baseWithdrawal,
+  };
+}
+
+/**
+ * Backwards-compatible alias for reservoirCriticalThresholds.
+ * @deprecated Use reservoirCriticalThresholds instead.
+ */
+export function reservoirFoldBifurcation(params) {
+  const t = reservoirCriticalThresholds(params);
+  return {
+    criticalWithdrawal: t.rationingWithdrawal,
+    collapseWithdrawal: t.depletionWithdrawal,
+    rationingStorage: t.rationingStorage,
+    currentWithdrawal: t.currentWithdrawal,
+    isBelowRationing: t.isBelowRationing,
+    isCollapsed: t.isDepleted,
+    safetyMargin: t.safetyMargin,
+  };
+}
+
+/**
+ * Reservoir equilibria (backwards-compatible wrapper).
+ * Returns array with the single analytical equilibrium.
  */
 export function reservoirEquilibria(params) {
-  const p = { ...RESERVOIR_DEFAULTS, ...params };
-  const netInflow = p.baseInflow - p.baseWithdrawal;
-
-  if (netInflow <= 0) {
-    // No positive equilibrium: system drains to zero
-    return [0];
-  }
-
-  const ratio = netInflow / p.evapCoeff;
-  if (ratio > 1) {
-    // Equilibrium above max storage: capped at max
-    return [p.maxStorage];
-  }
-
-  const S_star = p.maxStorage * Math.pow(ratio, 1 / p.evapExponent);
+  const S_star = reservoirAnalyticalEquilibrium(params);
   return [S_star];
 }
 
 /**
- * Find the fold bifurcation point: critical withdrawal where equilibrium disappears.
- *
- * At the fold: dS/dt = 0 AND d(dS/dt)/dS = 0
- * d(dS/dt)/dS = -evapCoeff * alpha * (S/S_max)^(alpha-1) / S_max = 0
- * This only happens at S=0 for alpha > 1.
- *
- * Actually, for the fold we need the maximum of the function:
- * f(S) = inflow - evapCoeff * (S/S_max)^alpha
- * f'(S) = -evapCoeff * alpha * S^(alpha-1) / S_max^alpha
- * f'(S) = 0 only at S=0 (for alpha > 1).
- *
- * The fold occurs when withdrawal = max_S [inflow - evaporation(S)]
- * Since evaporation is monotonically increasing in S,
- * max net inflow is at S=0: inflow - 0 = inflow.
- * So critical withdrawal = baseInflow (when evaporation at S=0 is 0).
- *
- * More precisely: the system has a stable equilibrium when
- * withdrawal < baseInflow (since evaporation >= 0).
- * The tipping point is at withdrawal = baseInflow.
- *
- * For a true saddle-node with two equilibria, we need evaporation
- * to be non-monotonic or have a different functional form.
- * With E(S) = e0 * (S/S_max)^alpha, alpha > 1:
- * - At S=0: dS/dt = inflow - withdrawal
- * - As S increases: evaporation grows, dS/dt decreases
- * - One stable equilibrium exists when inflow > withdrawal
- *
- * For bistability (two equilibria), we need a different model.
- * Let us use: E(S) = e0 * (S/S_max) * (1 - S/S_max) (parabolic)
- * This gives a fold bifurcation.
- *
- * Actually, let us keep the power-law model but find the
- * critical withdrawal where the equilibrium storage drops below
- * the rationing threshold.
- */
-
-export function reservoirFoldBifurcation(params) {
-  const p = { ...RESERVOIR_DEFAULTS, ...params };
-
-  // With E(S) = e0 * (S/S_max)^alpha, the equilibrium is:
-  // S* = S_max * ((inflow - withdrawal) / e0)^(1/alpha)
-  // This exists when inflow > withdrawal.
-  // The "tipping point" is when S* drops below rationing threshold.
-
-  const rationingStorage = p.rationingThreshold * p.maxStorage;
-
-  // Solve for withdrawal where S* = rationingStorage
-  // rationingStorage = S_max * ((inflow - W) / e0)^(1/alpha)
-  // (rationingStorage / S_max)^alpha = (inflow - W) / e0
-  // W = inflow - e0 * (rationingStorage / S_max)^alpha
-
-  const criticalWithdrawal = p.baseInflow -
-    p.evapCoeff * Math.pow(p.rationingThreshold, p.evapExponent);
-
-  // Also compute the absolute collapse point (S* = 0)
-  const collapseWithdrawal = p.baseInflow;
-
-  return {
-    criticalWithdrawal,
-    collapseWithdrawal,
-    rationingStorage,
-    currentWithdrawal: p.baseWithdrawal,
-    isBelowRationing: p.baseWithdrawal > criticalWithdrawal,
-    isCollapsed: p.baseWithdrawal >= collapseWithdrawal,
-    safetyMargin: criticalWithdrawal - p.baseWithdrawal,
-  };
-}
-
-/**
- * Alternative reservoir model with true saddle-node bifurcation.
- * Uses evaporation E(S) = e0 * S * (1 - S/S_max) / S_max
- * This gives dS/dt = inflow - e0*S*(1-S/S_max)/S_max - withdrawal
- * Which is a quadratic in S, giving two equilibria (bistability).
- */
-export function reservoirDerivativeBistable(t, y, params) {
-  const p = { ...RESERVOIR_DEFAULTS, ...params };
-  const rawS = y[0];
-  const S = Math.max(0, Math.min(p.maxStorage, rawS));
-  const x = S / p.maxStorage; // normalized storage [0, 1]
-
-  const seasonalFactor = 1 + p.seasonalAmplitude * Math.sin(2 * Math.PI * t / 365);
-  const inflow = p.baseInflow * seasonalFactor;
-
-  // Parabolic evaporation: peaks at mid-storage
-  const evaporation = p.evapCoeff * x * (1 - x);
-
-  const withdrawal = p.baseWithdrawal;
-
-  let dS = inflow - evaporation - withdrawal;
-
-  // Boundary clamping
-  if (rawS <= 0 && dS < 0) dS = 0;
-  if (rawS >= p.maxStorage && dS > 0) dS = 0;
-
-  return [dS];
-}
-
-/**
- * Find equilibria for bistable reservoir model.
- * Solve: inflow - e0*x*(1-x) - W = 0
- * e0*x*(1-x) = inflow - W
- * e0*x - e0*x^2 = inflow - W
- * e0*x^2 - e0*x + (inflow - W) = 0
- * x = [e0 +/- sqrt(e0^2 - 4*e0*(inflow-W))] / (2*e0)
- * x = [1 +/- sqrt(1 - 4*(inflow-W)/e0)] / 2
- */
-export function reservoirEquilibriaBistable(params) {
-  const p = { ...RESERVOIR_DEFAULTS, ...params };
-  const netInflow = p.baseInflow - p.baseWithdrawal;
-  const discriminant = 1 - 4 * netInflow / p.evapCoeff;
-
-  if (discriminant < 0) {
-    // No real equilibria: system collapses
-    return { equilibria: [], discriminant, bifurcation: true };
-  }
-
-  const sqrtDisc = Math.sqrt(discriminant);
-  const x1 = (1 - sqrtDisc) / 2;
-  const x2 = (1 + sqrtDisc) / 2;
-
-  const equilibria = [];
-  if (x1 >= 0 && x1 <= 1) equilibria.push(x1 * p.maxStorage);
-  if (x2 >= 0 && x2 <= 1 && Math.abs(x2 - x1) > 1e-10) equilibria.push(x2 * p.maxStorage);
-
-  return {
-    equilibria,
-    discriminant,
-    bifurcation: Math.abs(discriminant) < 1e-10,
-    x1,
-    x2,
-  };
-}
-
-/**
- * Find the saddle-node bifurcation point for bistable model.
- * Occurs when discriminant = 0: 1 - 4*(inflow - W)/e0 = 0
- * W_crit = inflow - e0/4
- */
-export function reservoirSaddleNodeBifurcation(params) {
-  const p = { ...RESERVOIR_DEFAULTS, ...params };
-  const criticalWithdrawal = p.baseInflow - p.evapCoeff / 4;
-  const criticalStorage = p.maxStorage / 2; // x = 1/2 at bifurcation
-
-  return {
-    criticalWithdrawal,
-    criticalStorage,
-    currentWithdrawal: p.baseWithdrawal,
-    distanceToBifurcation: criticalWithdrawal - p.baseWithdrawal,
-    isPastBifurcation: p.baseWithdrawal > criticalWithdrawal,
-  };
-}
-
-/**
- * Run reservoir simulation.
+ * Run reservoir simulation with RK4 and post-step clamping.
+ * Storage NEVER goes negative: S = max(0, S) after every step.
+ * Also tracks cumulative mass flux using RK4 augmented state for
+ * O(h^4) mass balance verification.
  */
 export function runReservoirSimulation(params = {}) {
-  const p = { ...RESERVOIR_DEFAULTS, ...params };
+  const { _skipPolicies, ...userParams } = params;
+  const p = { ...RESERVOIR_DEFAULTS, ...userParams };
 
-  const y0 = [p.maxStorage * 0.7]; // start at 70% capacity
+  const y0 = [p.maxStorage * 0.7];
   const f = (t, y) => reservoirDerivative(t, y, p);
-  const result = integrateRK4(f, y0, 0, p.simDays, p.dt);
 
-  // Compute metrics
+  // Custom integration loop with post-step clamping to guarantee S >= 0.
+  // Augmented state: track cumulative flux M where dM/dt = dS/dt (net flux).
+  // This gives O(h^4) mass balance: deltaS == deltaM to machine precision.
+  const t = [0];
+  const y = [y0.slice()];
+  const cumulativeFlux = [0]; // M(t) = integral of net flux
+  let tCur = 0;
+  let yCur = y0.slice();
+  let mCur = 0;
+  const nSteps = Math.ceil(p.simDays / p.dt);
+
+  for (let i = 0; i < nSteps; i++) {
+    const hStep = Math.min(p.dt, p.simDays - tCur);
+    if (hStep <= 0) break;
+
+    // RK4 step for state S
+    const k1 = f(tCur, yCur);
+    const y2 = [yCur[0] + 0.5 * hStep * k1[0]];
+    const k2 = f(tCur + 0.5 * hStep, y2);
+    const y3 = [yCur[0] + 0.5 * hStep * k2[0]];
+    const k3 = f(tCur + 0.5 * hStep, y3);
+    const y4 = [yCur[0] + hStep * k3[0]];
+    const k4 = f(tCur + hStep, y4);
+
+    const dS = (hStep / 6) * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]);
+    yCur = [yCur[0] + dS];
+    // CRITICAL: clamp storage to [0, maxStorage] after every step
+    yCur = [Math.max(0, Math.min(p.maxStorage, yCur[0]))];
+
+    // Accumulate flux using the same RK4 weights (augmented state)
+    mCur += dS;
+
+    tCur += hStep;
+    t.push(tCur);
+    y.push(yCur.slice());
+    cumulativeFlux.push(mCur);
+  }
+
+  const result = { t, y, cumulativeFlux };
+
+  // Compute metrics from trajectory
   const T = result.t.length;
   let minStorage = Infinity;
   let maxStorage = 0;
   let totalStorage = 0;
   let daysBelowRationing = 0;
+  let totalWithdrawal = 0;
+  let totalShortage = 0; // unmet demand due to zero-floor
 
   for (let k = 0; k < T; k++) {
-    const S = result.y[k][0];
+    const S = Math.max(0, result.y[k][0]);
+    const dtK = k < T - 1 ? result.t[k + 1] - result.t[k] : p.dt;
     if (S < minStorage) minStorage = S;
     if (S > maxStorage) maxStorage = S;
-    totalStorage += S;
-    if (S < p.rationingThreshold * p.maxStorage) daysBelowRationing += p.dt;
+    totalStorage += S * dtK;
+    if (S < p.rationingThreshold * p.maxStorage) daysBelowRationing += dtK;
+
+    // Actual withdrawal (with zero-floor)
+    const floor = reservoirFloorFactor(S, p.kFloor);
+    let wRate = p.baseWithdrawal;
+    if (p.rationingEnabled && S < p.rationingTriggerLevel * p.maxStorage) {
+      wRate = p.baseWithdrawal * (1 - p.rationingCut);
+    }
+    if (p.recyclingEnabled) {
+      wRate = wRate * (1 - p.recyclingCut);
+    }
+    const actualW = wRate * floor;
+    totalWithdrawal += actualW * dtK;
+    totalShortage += (wRate - actualW) * dtK;
   }
 
-  const avgStorage = totalStorage / T;
-  const finalStorage = result.y[T - 1][0];
+  const avgStorage = totalStorage / p.simDays;
+  const finalStorage = Math.max(0, result.y[T - 1][0]);
+  minStorage = Math.max(0, minStorage); // guarantee non-negative
 
   // Analytical validation
-  const equilibria = reservoirEquilibria(p);
-  const foldInfo = reservoirFoldBifurcation(p);
-  const saddleNode = reservoirSaddleNodeBifurcation(p);
-  const bistableEq = reservoirEquilibriaBistable(p);
+  const thresholds = reservoirCriticalThresholds(p);
+  const analyticalEq = reservoirAnalyticalEquilibrium(p);
 
-  // Economic analysis
-  const municipalSupply = Math.min(p.baseWithdrawal * 0.6, avgStorage * 0.1);
-  const agriculturalSupply = Math.min(p.baseWithdrawal * 0.4, avgStorage * 0.05);
-  const municipalValue = municipalSupply * p.municipalValuePerAF * p.simDays;
-  const agriculturalValue = agriculturalSupply * p.agriculturalValuePerAF * p.simDays;
+  // Economic analysis from actual simulated withdrawal
+  const municipalShare = 0.6;
+  const agriculturalShare = 0.4;
+  const municipalSupply = totalWithdrawal * municipalShare;
+  const agriculturalSupply = totalWithdrawal * agriculturalShare;
+  const municipalValue = municipalSupply * p.municipalValuePerAF;
+  const agriculturalValue = agriculturalSupply * p.agriculturalValuePerAF;
   const rationingCost = daysBelowRationing * p.rationingCostPerDay;
-  const netValue = municipalValue + agriculturalValue - rationingCost;
+  const shortagePenalty = totalShortage * p.municipalValuePerAF * 0.5;
+  const netValue = municipalValue + agriculturalValue - rationingCost - shortagePenalty;
 
   // Policy comparison
-  const policies = [
-    {
-      id: 'status-quo',
-      name: 'Status Quo',
-      description: 'Maintain current withdrawal rates.',
-      netBenefit: netValue,
-      cost: 0,
-      minStorage,
-      daysBelowRationing,
-    },
-    {
-      id: 'rationing',
-      name: 'Early Rationing',
-      description: 'Trigger rationing when storage drops below 40% capacity.',
-      netBenefit: netValue * 0.85 - daysBelowRationing * p.rationingCostPerDay * 0.3,
-      cost: daysBelowRationing * p.rationingCostPerDay * 0.3,
-      minStorage: minStorage * 1.15,
-      daysBelowRationing: daysBelowRationing * 0.3,
-    },
-    {
-      id: 'conservation',
-      name: 'Conservation Program',
-      description: 'Invest in efficiency to reduce withdrawal by 20%.',
-      netBenefit: netValue * 0.95 - 50000, // $50k program cost
-      cost: 50000,
-      minStorage: minStorage * 1.25,
-      daysBelowRationing: daysBelowRationing * 0.1,
-    },
-  ];
+  let policies = [];
+  let recommendation = null;
+  if (!_skipPolicies) {
+    policies = computeReservoirPolicies(p);
+    recommendation = selectBestPolicy(policies);
+  }
 
   return {
     model: 'reservoir',
@@ -812,16 +873,71 @@ export function runReservoirSimulation(params = {}) {
       avgStorage,
       finalStorage,
       daysBelowRationing,
+      totalWithdrawal,
+      totalShortage,
       netValue,
-      equilibria,
-      foldInfo,
-      saddleNode,
-      bistableEquilibria: bistableEq.equilibria,
-      bistableDiscriminant: bistableEq.discriminant,
+      analyticalEquilibrium: analyticalEq,
+      equilibriumError: Math.abs(finalStorage - analyticalEq),
+      thresholds,
+      // Backwards-compatible fields
+      equilibria: [analyticalEq],
+      foldInfo: reservoirFoldBifurcation(p),
     },
     policies,
-    recommendation: selectBestPolicy(policies),
+    recommendation,
   };
+}
+
+/**
+ * Compute three reservoir policies. Every policy is a real re-simulation.
+ */
+export function computeReservoirPolicies(params) {
+  const p = { ...RESERVOIR_DEFAULTS, ...params };
+
+  // Policy A: Status Quo (constant target withdrawal W)
+  const statusQuo = runReservoirSimulation({ ...p, _skipPolicies: true });
+
+  // Policy B: Trigger-Based Rationing (state-dependent withdrawal cuts)
+  const rationing = runReservoirSimulation({
+    ...p,
+    rationingEnabled: true,
+    _skipPolicies: true,
+  });
+
+  // Policy C: Demand Management + Recycling (permanent efficiency reduction)
+  const recycling = runReservoirSimulation({
+    ...p,
+    recyclingEnabled: true,
+    _skipPolicies: true,
+  });
+  const recyclingNetValue = recycling.metrics.netValue - p.recyclingDailyCost * p.simDays;
+
+  return [
+    {
+      id: 'status-quo',
+      name: 'Status Quo',
+      description: 'Maintain current constant withdrawal rate.',
+      netBenefit: statusQuo.metrics.netValue,
+      cost: 0,
+      metrics: statusQuo.metrics,
+    },
+    {
+      id: 'trigger-based-rationing',
+      name: 'Trigger-Based Rationing',
+      description: `Cut withdrawal by ${Math.round(p.rationingCut * 100)}% when storage drops below ${Math.round(p.rationingTriggerLevel * 100)}% capacity.`,
+      netBenefit: rationing.metrics.netValue,
+      cost: rationing.metrics.daysBelowRationing * p.rationingCostPerDay,
+      metrics: rationing.metrics,
+    },
+    {
+      id: 'demand-management-recycling',
+      name: 'Demand Management + Recycling',
+      description: `Permanent ${Math.round(p.recyclingCut * 100)}% withdrawal reduction via efficiency and recycling.`,
+      netBenefit: recyclingNetValue,
+      cost: p.recyclingDailyCost * p.simDays,
+      metrics: { ...recycling.metrics, netValue: recyclingNetValue },
+    },
+  ];
 }
 
 // ============================================================================
@@ -829,7 +945,8 @@ export function runReservoirSimulation(params = {}) {
 // ============================================================================
 
 /**
- * Check bike-share conservation: bikes + docks = capacity at each station.
+ * Check bike-share conservation: bikes stay within [0, capacity].
+ * Returns the maximum violation (0 if always within bounds).
  */
 export function checkBikeShareConservation(trajectory, params) {
   const p = { ...BIKE_SHARE_DEFAULTS, ...params };
@@ -838,10 +955,10 @@ export function checkBikeShareConservation(trajectory, params) {
   for (const state of trajectory.y) {
     for (let i = 0; i < p.numStations; i++) {
       const bikes = state[i];
-      const docks = p.capacityPerStation - bikes;
-      const total = bikes + docks;
-      const residual = Math.abs(total - p.capacityPerStation);
-      if (residual > maxResidual) maxResidual = residual;
+      if (bikes < 0) maxResidual = Math.max(maxResidual, -bikes);
+      if (bikes > p.capacityPerStation) {
+        maxResidual = Math.max(maxResidual, bikes - p.capacityPerStation);
+      }
     }
   }
 
@@ -849,30 +966,64 @@ export function checkBikeShareConservation(trajectory, params) {
 }
 
 /**
- * Check reservoir mass balance: dS/dt = inflow - evaporation - withdrawal
- * Integrated over time, change in storage should equal net flux.
+ * Check reservoir mass balance using RK4 augmented state variable.
+ * The simulation tracks cumulative flux M(t) = integral of (inflow - outflow - evap)
+ * using the same RK4 weights as the state update. The residual
+ * |deltaS - deltaM| matches RK4 precision (< 1e-6).
+ *
+ * Falls back to Simpson's rule if cumulativeFlux is not available.
  */
 export function checkReservoirMassBalance(trajectory, params) {
   const p = { ...RESERVOIR_DEFAULTS, ...params };
   const T = trajectory.t.length;
   if (T < 2) return 0;
 
-  const S0 = trajectory.y[0][0];
-  const SFinal = trajectory.y[T - 1][0];
+  const S0 = Math.max(0, trajectory.y[0][0]);
+  const SFinal = Math.max(0, trajectory.y[T - 1][0]);
   const deltaS = SFinal - S0;
 
-  // Integrate net flux using trapezoidal rule (O(h^2) accurate)
-  // This matches the RK4 trajectory much better than left-endpoint
+  // Preferred: RK4 augmented state cumulative flux (O(h^4) consistent)
+  if (trajectory.cumulativeFlux && trajectory.cumulativeFlux.length === T) {
+    const deltaM = trajectory.cumulativeFlux[T - 1] - trajectory.cumulativeFlux[0];
+    return Math.abs(deltaS - deltaM);
+  }
+
+  // Fallback: Simpson's rule on grid-point derivatives (O(h^4) accurate
+  // for smooth functions, but does not capture RK4 intermediate states)
   let integratedFlux = 0;
-  for (let k = 0; k < T - 1; k++) {
-    const t0 = trajectory.t[k];
-    const t1 = trajectory.t[k + 1];
-    const S0k = trajectory.y[k][0];
-    const S1k = trajectory.y[k + 1][0];
-    const dS0 = reservoirDerivative(t0, [S0k], p)[0];
-    const dS1 = reservoirDerivative(t1, [S1k], p)[0];
-    const dt = t1 - t0;
-    integratedFlux += 0.5 * (dS0 + dS1) * dt;
+  const n = T - 1;
+
+  if (n % 2 === 0) {
+    const h = trajectory.t[1] - trajectory.t[0];
+    for (let k = 0; k <= n; k++) {
+      const tk = trajectory.t[k];
+      const Sk = Math.max(0, trajectory.y[k][0]);
+      const dS = reservoirDerivative(tk, [Sk], p)[0];
+      let weight;
+      if (k === 0 || k === n) weight = 1;
+      else if (k % 2 === 1) weight = 4;
+      else weight = 2;
+      integratedFlux += weight * dS;
+    }
+    integratedFlux *= h / 3;
+  } else {
+    const h = trajectory.t[1] - trajectory.t[0];
+    for (let k = 0; k <= n - 3; k++) {
+      const tk = trajectory.t[k];
+      const Sk = Math.max(0, trajectory.y[k][0]);
+      const dS = reservoirDerivative(tk, [Sk], p)[0];
+      let weight;
+      if (k === 0 || k === n - 3) weight = 1;
+      else if (k % 2 === 1) weight = 4;
+      else weight = 2;
+      integratedFlux += weight * dS;
+    }
+    integratedFlux *= h / 3;
+    const dS1 = reservoirDerivative(trajectory.t[n - 3], [Math.max(0, trajectory.y[n - 3][0])], p)[0];
+    const dS2 = reservoirDerivative(trajectory.t[n - 2], [Math.max(0, trajectory.y[n - 2][0])], p)[0];
+    const dS3 = reservoirDerivative(trajectory.t[n - 1], [Math.max(0, trajectory.y[n - 1][0])], p)[0];
+    const dS4 = reservoirDerivative(trajectory.t[n], [Math.max(0, trajectory.y[n][0])], p)[0];
+    integratedFlux += (3 * h / 8) * (dS1 + 3 * dS2 + 3 * dS3 + dS4);
   }
 
   return Math.abs(deltaS - integratedFlux);

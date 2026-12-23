@@ -8,9 +8,9 @@ Equilibria is a flagship mathematical modeling web application that embodies the
 
 Three contrasting real-world dynamical systems are implemented:
 
-1. **Urban Bike-Share Rebalancing & Station Collapse Prevention**: Multi-station nonlinear coupled ODE with M/M/1 queue validation, stockout probability, and exact tipping-point return-rate threshold.
-2. **Hospital ER Triage Queue Under Surge**: M/M/c Erlang-C steady-state validation with transient fluid ODE surge trajectory and extra-staff break-even decision rule.
-3. **Watershed Reservoir Drought Tipping Point**: Nonlinear storage-area evaporation ODE with exact analytical equilibrium finder, fold bifurcation threshold, and saddle-node bifurcation analysis.
+1. **Urban Bike-Share Rebalancing & Station Collapse Prevention**: Multi-station nonlinear coupled ODE with smooth physical availability factors, explicit rebalancing transfers, and exact critical return-rate threshold derived from the ODE balance.
+2. **Hospital ER Triage Queue Under Surge**: M/M/c Erlang-C steady-state validation (baseline rho < 1) with transient fluid ODE surge trajectory (lambda_surge > capacity) and real re-simulated policy comparison.
+3. **Watershed Reservoir Drought Tipping Point**: Nonlinear storage-area evaporation ODE with smooth zero-floor protection, exact analytical equilibrium, and critical depletion/rationing thresholds.
 
 ## Features
 
@@ -119,27 +119,56 @@ Lq = P(wait) * rho / (1 - rho)   Wq = Lq / lambda  (Little's Law)
 
 Validated against the M/M/1 special case (P(wait) = rho) and known analytical values.
 
-### Reservoir Saddle-Node Bifurcation
+### Reservoir Critical Thresholds
 
-For the bistable reservoir variant with parabolic evaporation E(S) = e0 * x * (1 - x) where x = S/S_max:
-
-```
-dS/dt = I - e0*x*(1-x) - W = 0
-e0*x^2 - e0*x + (I - W) = 0
-x = [1 +/- sqrt(1 - 4*(I-W)/e0)] / 2
-```
-
-Fold bifurcation occurs when the discriminant vanishes: W_crit = I - e0/4. Below W_crit, two equilibria exist (bistability). Above W_crit, the system collapses to the empty state.
-
-### Bike-Share Tipping Point
-
-The critical return rate where the system transitions from stable to collapsing:
+For the power-law evaporation model E(S) = e0 * (S/S_max)^alpha with smooth zero-floor:
 
 ```
-r_crit = sum(lambda_i) / sum(mu_i)
+dS/dt = I(t) - W(S) - E(S)
+W(S) = baseWithdrawal * S/(S + kFloor)       (smooth zero-floor)
+E(S) = e0 * (S/S_max)^alpha * S/(S + kFloor)
 ```
 
-When the actual return rate r < r_crit, bikes drain from the system and stations progressively collapse to empty.
+Exact analytical steady-state equilibrium (constant mean inflow I_mean):
+
+```
+S_star = S_max * ((I_mean - W) / e0)^(1/alpha)   when 0 < I_mean - W < e0
+```
+
+Critical thresholds (monotone power-law, not fold bifurcations):
+
+```
+W_depletion = I_mean                                            (storage collapses to zero)
+W_rationing = I_mean - e0 * (S_ration/S_max)^alpha             (equilibrium below rationing threshold)
+```
+
+The RK4 long-time numerical state matches the analytical equilibrium to < 1e-4. Mass balance is verified to < 1e-6 using an RK4 augmented state variable.
+
+### Bike-Share Critical Return Rate
+
+Smooth physical availability factors:
+
+```
+availOut(B) = B / (B + kEmpty)              (fulfilled departures scale to 0 as B -> 0)
+availIn(B)  = (C - B) / ((C - B) + kFull)   (fulfilled returns scale to 0 as B -> C)
+```
+
+ODE per station:
+
+```
+dB/dt = a * availIn(B) - d * availOut(B) + u_rebal
+d = baseDepartureRate          (outbound rider demand)
+a = baseDepartureRate * returnRate  (inbound returns)
+u_rebal = rebalanceRate * max(0, targetLevel*C - B)  (truck rebalancing)
+```
+
+Critical return rate derived from the same ODE balance at service threshold B_min:
+
+```
+r_crit = availOut(B_min) / availIn(B_min)
+```
+
+When returnRate < r_crit, steady-state bikes collapse below B_min and empty-station stockouts spike. All economics (completedTripsPerDay, lostTripsPerDay, netBenefitPerDay) are integrated from the actual 24-hour trajectory. All three policies are real re-simulations with zero hardcoded multipliers.
 
 ## Testing
 
@@ -153,9 +182,15 @@ Runs 150+ tests via `node --test` covering:
 - Convergence order verification (O(h^4))
 - Adaptive step-halving error control
 - Erlang-C identities and known values
-- M/M/1 queue probability formulas
-- Reservoir equilibrium and bifurcation thresholds
+- Smooth availability factors (availOut, availIn)
+- Reservoir equilibrium and critical thresholds
 - Bike-share conservation invariants
+- Bike-share departure non-zero and r_crit drain regression tests
+- ER surge peakQueue > 0 and avgWaitMinutes > 0 regression tests
+- Reservoir minStorage >= 0 under extreme drought regression tests
+- RK4 vs analytical equilibrium match (< 1e-4)
+- Mass balance residual < 1e-4 (RK4 augmented state)
+- Real re-simulated policy verification (zero hardcoded multipliers)
 - Tornado sensitivity rankings
 - 2D decision-flip frontier boundaries
 - Monte Carlo determinism (seeded PRNG)

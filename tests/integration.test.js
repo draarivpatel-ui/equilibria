@@ -270,7 +270,7 @@ describe('End-to-End: Bike-Share Pipeline', () => {
   test('full pipeline produces consistent results', () => {
     const result = runBikeShareSimulation();
     assert.ok(result.recommendation);
-    assert.ok(result.metrics.netSocialValue !== undefined);
+    assert.ok(result.metrics.netBenefitPerDay !== undefined);
     assert.ok(result.policies.length === 3);
   });
 
@@ -297,8 +297,8 @@ describe('End-to-End: Bike-Share Pipeline', () => {
 
   test('Monte Carlo is deterministic', () => {
     const dist = { returnRate: { type: 'uniform', low: 0.6, high: 1.0 } };
-    const r1 = monteCarloAnalysis(runBikeShareSimulation, {}, dist, 'metrics.netSocialValue', 50, 123);
-    const r2 = monteCarloAnalysis(runBikeShareSimulation, {}, dist, 'metrics.netSocialValue', 50, 123);
+    const r1 = monteCarloAnalysis(runBikeShareSimulation, {}, dist, 'metrics.netBenefitPerDay', 50, 123);
+    const r2 = monteCarloAnalysis(runBikeShareSimulation, {}, dist, 'metrics.netBenefitPerDay', 50, 123);
     assert.deepEqual(r1.percentiles, r2.percentiles);
     assert.equal(r1.flipProbability, r2.flipProbability);
   });
@@ -327,11 +327,17 @@ describe('End-to-End: Reservoir Pipeline', () => {
     assert.ok(result.policies.length === 3);
   });
 
-  test('bifurcation analysis is present', () => {
+  test('critical thresholds analysis is present', () => {
     const result = runReservoirSimulation();
-    assert.ok(result.metrics.saddleNode);
-    assert.ok(result.metrics.foldInfo);
+    assert.ok(result.metrics.thresholds);
+    assert.ok(typeof result.metrics.thresholds.depletionWithdrawal === 'number');
+    assert.ok(typeof result.metrics.thresholds.rationingWithdrawal === 'number');
     assert.ok(Array.isArray(result.metrics.equilibria));
+  });
+
+  test('minStorage is non-negative', () => {
+    const result = runReservoirSimulation();
+    assert.ok(result.metrics.minStorage >= 0);
   });
 });
 

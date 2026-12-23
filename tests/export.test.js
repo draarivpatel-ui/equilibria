@@ -270,14 +270,14 @@ describe('generateDecisionBrief', () => {
     tornado: tornadoSensitivity(
       runBikeShareSimulation,
       { ...BIKE_SHARE_DEFAULTS },
-      { returnRate: { low: 0.5, high: 1.0 }, lostTripCost: { low: 4, high: 15 } },
-      'metrics.netSocialValue'
+      { returnRate: { low: 0.5, high: 1.0 }, lostTripPenalty: { low: 1, high: 5 } },
+      'metrics.netBenefitPerDay'
     ),
     monteCarlo: monteCarloAnalysis(
       runBikeShareSimulation,
       { ...BIKE_SHARE_DEFAULTS },
       { returnRate: { type: 'uniform', low: 0.6, high: 1.0 } },
-      'metrics.netSocialValue',
+      'metrics.netBenefitPerDay',
       50,
       42
     ),

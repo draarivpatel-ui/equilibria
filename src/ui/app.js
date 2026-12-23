@@ -153,18 +153,18 @@ function runQuickSensitivity(modelId) {
   if (modelId === 'bike-share') {
     paramRanges = {
       returnRate: { low: 0.5, high: 1.0 },
-      baseArrivalRate: { low: 1.5, high: 4.0 },
-      lostTripCost: { low: 4.0, high: 15.0 },
+      baseDepartureRate: { low: 2.0, high: 5.0 },
+      lostTripPenalty: { low: 1.0, high: 5.0 },
       rebalancingCostPerBike: { low: 2.0, high: 8.0 },
     };
-    metricKey = 'metrics.netSocialValue';
+    metricKey = 'metrics.netBenefitPerDay';
     flipParam = 'returnRate';
     flipRange = { low: 0.4, high: 1.0 };
   } else if (modelId === 'er-surge') {
     paramRanges = {
       surgeMultiplier: { low: 1.2, high: 2.5 },
       baseArrivalRate: { low: 4.0, high: 10.0 },
-      numServers: { low: 3, high: 6 },
+      numDoctors: { low: 3, high: 6 },
       serviceRate: { low: 1.5, high: 3.0 },
     };
     metricKey = 'metrics.waitCostPerDay';
@@ -491,12 +491,11 @@ function runSensitivity() {
   if (modelId === 'bike-share') {
     paramRanges = {
       returnRate: { low: 0.5, high: 1.0 },
-      baseArrivalRate: { low: 1.5, high: 4.0 },
       baseDepartureRate: { low: 2.0, high: 5.0 },
-      lostTripCost: { low: 4.0, high: 15.0 },
+      lostTripPenalty: { low: 1.0, high: 5.0 },
       rebalancingCostPerBike: { low: 2.0, high: 8.0 },
     };
-    metricKey = 'metrics.netSocialValue';
+    metricKey = 'metrics.netBenefitPerDay';
     frontierParam1 = 'returnRate';
     frontierParam2 = 'rebalancingCostPerBike';
     frontierRange1 = { min: 0.4, max: 1.0 };
@@ -505,12 +504,12 @@ function runSensitivity() {
     paramRanges = {
       surgeMultiplier: { low: 1.2, high: 2.5 },
       baseArrivalRate: { low: 4.0, high: 10.0 },
-      numServers: { low: 3, high: 6 },
+      numDoctors: { low: 3, high: 6 },
       serviceRate: { low: 1.5, high: 3.0 },
     };
     metricKey = 'metrics.waitCostPerDay';
     frontierParam1 = 'surgeMultiplier';
-    frontierParam2 = 'numServers';
+    frontierParam2 = 'numDoctors';
     frontierRange1 = { min: 1.0, max: 3.0 };
     frontierRange2 = { min: 2, max: 8 };
   } else if (modelId === 'reservoir') {
