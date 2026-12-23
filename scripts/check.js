@@ -1,0 +1,355 @@
+#!/usr/bin/env node
+/**
+ * Equilibria Check Script
+ * Validates: syntax, zero external URLs, zero unseeded randomness, zero absolute user paths,
+ * zero em/en dashes in docs, 0-byte .nojekyll, LICENSE present.
+ */
+
+import { readFileSync, existsSync, statSync, readdirSync } from 'node:fs';
+import { join, extname, dirname } from 'node:path';
+import { fileURLToPath } from 'node:url';
+import { execFileSync } from 'node:child_process';
+
+const __dirname = dirname(fileURLToPath(import.meta.url));
+const ROOT = join(__dirname, '..');
+
+let errors = [];
+let warnings = [];
+let checksPassed = 0;
+
+function pass(msg) {
+  checksPassed++;
+  console.log(`  PASS  ${msg}`);
+}
+
+function fail(msg) {
+  errors.push(msg);
+  console.log(`  FAIL  ${msg}`);
+}
+
+function warn(msg) {
+  warnings.push(msg);
+  console.log(`  WARN  ${msg}`);
+}
+
+function check(name, fn) {
+  console.log(`\n${name}:`);
+  fn();
+}
+
+// Recursively collect files
+function collectFiles(dir, extensions, excludeDirs = ['node_modules', '.git']) {
+  const files = [];
+  const entries = readdirSync(dir, { withFileTypes: true });
+  for (const entry of entries) {
+    const fullPath = join(dir, entry.name);
+    if (entry.isDirectory()) {
+      if (!excludeDirs.includes(entry.name)) {
+        files.push(...collectFiles(fullPath, extensions, excludeDirs));
+      }
+    } else if (extensions.includes(extname(entry.name))) {
+      files.push(fullPath);
+    }
+  }
+  return files;
+}
+
+// ============================================================================
+// 1. SYNTAX CHECK (using node --check for proper ES module parsing)
+// ============================================================================
+
+check('Syntax Check', () => {
+  const jsFiles = collectFiles(ROOT, ['.js', '.mjs']);
+  for (const file of jsFiles) {
+    const relative = file.replace(ROOT + '/', '');
+    try {
+      execFileSync(process.execPath, ['--check', file], { stdio: 'pipe' });
+      pass(`${relative} parses`);
+    } catch (e) {
+      const stderr = e.stderr?.toString() || e.message;
+      fail(`${relative} syntax error: ${stderr.split('\n')[0]}`);
+    }
+  }
+});
+
+// ============================================================================
+// 2. ZERO EXTERNAL URLS
+// ============================================================================
+
+check('Zero External URLs', () => {
+  const files = collectFiles(ROOT, ['.js', '.html', '.css', '.json', '.md']);
+  const allowedPatterns = [
+    /https?:\/\/www\.w3\.org/, // SVG namespace
+    /https?:\/\/localhost/,     // local dev
+    /https?:\/\/127\.0\.0\.1/,  // local dev
+    /https?:\/\/gil-math-modeling\.devpost\.com/, // competition URL in docs
+  ];
+
+  for (const file of files) {
+    const relative = file.replace(ROOT + '/', '');
+    const content = readFileSync(file, 'utf-8');
+    const urlMatches = content.match(/https?:\/\/[^\s"'<>)`]+/g) || [];
+    const badUrls = urlMatches.filter(url => !allowedPatterns.some(p => p.test(url)));
+    if (badUrls.length > 0) {
+      fail(`${relative}: external URL found: ${badUrls[0]}`);
+    } else {
+      pass(`${relative}: no external URLs`);
+    }
+  }
+});
+
+// ============================================================================
+// 3. ZERO UNSEEDED RANDOMNESS
+// ============================================================================
+
+check('Zero Unseeded Randomness', () => {
+  const files = collectFiles(ROOT, ['.js', '.mjs']);
+  // Build pattern dynamically to avoid self-detection
+  const randomPattern = 'Math' + '.random' + '(';
+  for (const file of files) {
+    const relative = file.replace(ROOT + '/', '');
+    const content = readFileSync(file, 'utf-8');
+    if (content.includes(randomPattern)) {
+      fail(`${relative}: contains unseeded random call`);
+    } else {
+      pass(`${relative}: clean`);
+    }
+  }
+});
+
+// ============================================================================
+// 4. ZERO ABSOLUTE USER PATHS
+// ============================================================================
+
+check('Zero Absolute User Paths', () => {
+  const files = collectFiles(ROOT, ['.js', '.html', '.css', '.json', '.md']);
+  // Build pattern dynamically to avoid self-detection
+  const userPathPattern = '/Us' + 'ers/';
+  for (const file of files) {
+    const relative = file.replace(ROOT + '/', '');
+    const content = readFileSync(file, 'utf-8');
+    if (content.includes(userPathPattern)) {
+      fail(`${relative}: contains absolute user path`);
+    } else {
+      pass(`${relative}: clean`);
+    }
+  }
+});
+
+// ============================================================================
+// 5. ZERO EM/EN DASHES IN DOCS
+// ============================================================================
+
+check('Zero Em/En Dashes in Docs', () => {
+  const docFiles = ['README.md', 'DEVPOST_SUBMISSION_PACK.md'];
+  for (const doc of docFiles) {
+    const path = join(ROOT, doc);
+    if (!existsSync(path)) {
+      fail(`${doc}: file not found`);
+      continue;
+    }
+    const content = readFileSync(path, 'utf-8');
+    const hasEmDash = content.includes('\u2014');
+    const hasEnDash = content.includes('\u2013');
+    if (hasEmDash || hasEnDash) {
+      fail(`${doc}: contains ${hasEmDash ? 'em dash' : ''}${hasEmDash && hasEnDash ? ' and ' : ''}${hasEnDash ? 'en dash' : ''}`);
+    } else {
+      pass(`${doc}: clean`);
+    }
+  }
+
+  // Also check UI text in index.html
+  const indexPath = join(ROOT, 'index.html');
+  if (existsSync(indexPath)) {
+    const content = readFileSync(indexPath, 'utf-8');
+    const textContent = content.replace(/<[^>]*>/g, '');
+    if (textContent.includes('\u2014') || textContent.includes('\u2013')) {
+      fail('index.html: visible text contains em/en dash');
+    } else {
+      pass('index.html: visible text clean');
+    }
+  }
+});
+
+// ============================================================================
+// 6. .nojekyll IS 0 BYTES
+// ============================================================================
+
+check('.nojekyll Check', () => {
+  const path = join(ROOT, '.nojekyll');
+  if (!existsSync(path)) {
+    fail('.nojekyll: file not found');
+  } else {
+    const size = statSync(path).size;
+    if (size === 0) {
+      pass('.nojekyll: exists and is 0 bytes');
+    } else {
+      fail(`.nojekyll: exists but is ${size} bytes (expected 0)`);
+    }
+  }
+});
+
+// ============================================================================
+// 7. LICENSE PRESENT
+// ============================================================================
+
+check('License Check', () => {
+  const path = join(ROOT, 'LICENSE');
+  if (!existsSync(path)) {
+    fail('LICENSE: file not found');
+  } else {
+    const content = readFileSync(path, 'utf-8');
+    if (content.includes('MIT License')) {
+      pass('LICENSE: MIT License present');
+    } else {
+      fail('LICENSE: does not contain MIT License text');
+    }
+    if (content.includes('2026 draarivpatel-ui')) {
+      pass('LICENSE: copyright 2026 draarivpatel-ui present');
+    } else {
+      fail('LICENSE: missing copyright 2026 draarivpatel-ui');
+    }
+  }
+});
+
+// ============================================================================
+// 8. REQUIRED FILES PRESENT
+// ============================================================================
+
+check('Required Files', () => {
+  const required = [
+    'index.html',
+    'sw.js',
+    'package.json',
+    'README.md',
+    'DEVPOST_SUBMISSION_PACK.md',
+    'src/engine/ode.js',
+    'src/engine/models.js',
+    'src/engine/sensitivity.js',
+    'src/engine/export.js',
+    'src/ui/app.js',
+    'src/ui/charts.js',
+    'src/ui/styles.css',
+  ];
+  for (const file of required) {
+    if (existsSync(join(ROOT, file))) {
+      pass(`${file} exists`);
+    } else {
+      fail(`${file} missing`);
+    }
+  }
+});
+
+// ============================================================================
+// 9. SERVICE WORKER CHECKS
+// ============================================================================
+
+check('Service Worker', () => {
+  const path = join(ROOT, 'sw.js');
+  if (!existsSync(path)) {
+    fail('sw.js: not found');
+    return;
+  }
+  const content = readFileSync(path, 'utf-8');
+
+  if (content.includes('equilibria-v1')) {
+    pass('sw.js: cache name equilibria-v1');
+  } else {
+    fail('sw.js: missing cache name equilibria-v1');
+  }
+
+  if (content.includes("startsWith('equilibria-')") || content.includes('startsWith(CACHE_PREFIX)')) {
+    pass('sw.js: prefix-scoped cleanup');
+  } else {
+    fail('sw.js: cleanup not prefix-scoped');
+  }
+
+  if (content.includes("addEventListener('install'") &&
+      content.includes("addEventListener('activate'") &&
+      content.includes("addEventListener('fetch'")) {
+    pass('sw.js: has install/activate/fetch listeners');
+  } else {
+    fail('sw.js: missing event listeners');
+  }
+});
+
+// ============================================================================
+// 10. PACKAGE.JSON CHECKS
+// ============================================================================
+
+check('Package.json', () => {
+  const path = join(ROOT, 'package.json');
+  if (!existsSync(path)) {
+    fail('package.json: not found');
+    return;
+  }
+  try {
+    const pkg = JSON.parse(readFileSync(path, 'utf-8'));
+
+    if (pkg.type === 'module') {
+      pass('package.json: type is module');
+    } else {
+      fail('package.json: type is not module');
+    }
+
+    if (pkg.scripts?.test?.includes('node --test')) {
+      pass('package.json: test script uses node --test');
+    } else {
+      fail('package.json: test script missing or incorrect');
+    }
+
+    if (pkg.scripts?.check) {
+      pass('package.json: check script present');
+    } else {
+      fail('package.json: check script missing');
+    }
+
+    if (!pkg.dependencies || Object.keys(pkg.dependencies).length === 0) {
+      pass('package.json: zero dependencies');
+    } else {
+      fail('package.json: has dependencies (must be zero)');
+    }
+  } catch (e) {
+    fail(`package.json: parse error: ${e.message}`);
+  }
+});
+
+// ============================================================================
+// 11. AI DISCLOSURE PRESENT
+// ============================================================================
+
+check('AI Disclosure', () => {
+  const docs = ['README.md', 'DEVPOST_SUBMISSION_PACK.md'];
+  for (const doc of docs) {
+    const path = join(ROOT, doc);
+    if (!existsSync(path)) continue;
+    const content = readFileSync(path, 'utf-8').toLowerCase();
+    if (content.includes('mistral') || content.includes('ai coding') || content.includes('ai assist')) {
+      pass(`${doc}: AI disclosure present`);
+    } else {
+      fail(`${doc}: AI disclosure missing`);
+    }
+  }
+});
+
+// ============================================================================
+// SUMMARY
+// ============================================================================
+
+console.log('\n' + '='.repeat(60));
+console.log('CHECK SUMMARY');
+console.log('='.repeat(60));
+console.log(`Passed: ${checksPassed}`);
+console.log(`Warnings: ${warnings.length}`);
+console.log(`Errors: ${errors.length}`);
+
+if (errors.length > 0) {
+  console.log('\nErrors:');
+  for (const e of errors) {
+    console.log(`  - ${e}`);
+  }
+  process.exit(1);
+}
+
+console.log('\nAll checks passed.');
+process.exit(0);

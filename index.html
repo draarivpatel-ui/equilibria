@@ -1,0 +1,400 @@
+<!DOCTYPE html>
+<html lang="en" data-theme="dark">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <meta name="description" content="Equilibria: Zero-dependency offline-first mathematical modeling for the Global Mathematical Modeling & Innovation Challenge">
+  <title>Equilibria | Mathematical Modeling & Decision Analysis</title>
+  <link rel="stylesheet" href="src/ui/styles.css">
+  <link rel="icon" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ccircle cx='50' cy='50' r='45' fill='%232563eb'/%3E%3Cpath d='M30 50 Q50 30 70 50 Q50 70 30 50' fill='white'/%3E%3C/svg%3E">
+</head>
+<body>
+  <header class="app-header">
+    <div class="header-content">
+      <div class="logo">
+        <svg viewBox="0 0 100 100" width="36" height="36" aria-hidden="true">
+          <circle cx="50" cy="50" r="45" fill="currentColor" opacity="0.15"/>
+          <circle cx="50" cy="50" r="45" fill="none" stroke="currentColor" stroke-width="3"/>
+          <path d="M30 50 Q50 30 70 50 Q50 70 30 50" fill="currentColor"/>
+        </svg>
+        <div>
+          <h1>Equilibria</h1>
+          <span class="tagline">Model. Test. Decide.</span>
+        </div>
+      </div>
+      <div class="header-actions">
+        <button id="theme-toggle" class="btn btn-icon" aria-label="Toggle theme" title="Toggle light/dark theme">
+          <svg class="icon-sun" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+            <circle cx="12" cy="12" r="5"/>
+            <path d="M12 1v2M12 21v2M4.22 4.22l1.42 1.42M18.36 18.36l1.42 1.42M1 12h2M21 12h2M4.22 19.78l1.42-1.42M18.36 5.64l1.42-1.42"/>
+          </svg>
+          <svg class="icon-moon" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
+            <path d="M21 12.79A9 9 0 1 1 11.21 3 7 7 0 0 0 21 12.79z"/>
+          </svg>
+        </button>
+      </div>
+    </div>
+  </header>
+
+  <nav class="tab-nav" role="tablist">
+    <button class="tab-btn active" data-tab="decision" role="tab" aria-selected="true">Decision</button>
+    <button class="tab-btn" data-tab="models" role="tab" aria-selected="false">Models</button>
+    <button class="tab-btn" data-tab="validation" role="tab" aria-selected="false">Validation</button>
+    <button class="tab-btn" data-tab="sensitivity" role="tab" aria-selected="false">Sensitivity</button>
+    <button class="tab-btn" data-tab="methodology" role="tab" aria-selected="false">Methodology</button>
+    <button class="tab-btn" data-tab="export" role="tab" aria-selected="false">Export</button>
+  </nav>
+
+  <main class="app-main">
+    <!-- Decision Tab -->
+    <section id="tab-decision" class="tab-panel active" role="tabpanel">
+      <div class="scenario-selector">
+        <label for="scenario-select">Scenario:</label>
+        <select id="scenario-select">
+          <option value="bike-share">Bike-Share Rebalancing & Station Collapse</option>
+          <option value="er-surge">Hospital ER Triage Queue Under Surge</option>
+          <option value="reservoir">Watershed Reservoir Drought Tipping Point</option>
+        </select>
+        <button id="run-simulation" class="btn btn-primary">Run Simulation</button>
+      </div>
+
+      <div id="decision-card" class="decision-card hidden">
+        <div class="decision-card-header">
+          <h2>Decision Card</h2>
+          <span id="decision-model-name" class="badge"></span>
+        </div>
+        <div class="decision-grid">
+          <div class="decision-item">
+            <span class="decision-label">Recommended Policy</span>
+            <span id="decision-policy" class="decision-value highlight">-</span>
+          </div>
+          <div class="decision-item">
+            <span class="decision-label">Expected Net Benefit</span>
+            <span id="decision-benefit" class="decision-value">-</span>
+          </div>
+          <div class="decision-item">
+            <span class="decision-label">Decision Stability</span>
+            <span id="decision-stability" class="decision-value">-</span>
+          </div>
+          <div class="decision-item">
+            <span class="decision-label">Flip Threshold</span>
+            <span id="decision-flip" class="decision-value">-</span>
+          </div>
+        </div>
+        <div id="decision-summary" class="decision-summary"></div>
+      </div>
+
+      <div id="policy-comparison" class="panel hidden">
+        <h3>Policy Comparison</h3>
+        <div class="table-wrapper">
+          <table id="policy-table">
+            <thead>
+              <tr>
+                <th>Policy</th>
+                <th>Description</th>
+                <th>Net Benefit</th>
+                <th>Cost</th>
+              </tr>
+            </thead>
+            <tbody></tbody>
+          </table>
+        </div>
+      </div>
+
+      <div id="trajectory-chart-panel" class="panel hidden">
+        <h3>System Trajectory</h3>
+        <div id="trajectory-chart" class="chart-container"></div>
+      </div>
+
+      <div id="metrics-panel" class="panel hidden">
+        <h3>Key Metrics</h3>
+        <div id="metrics-grid" class="metrics-grid"></div>
+      </div>
+    </section>
+
+    <!-- Models Tab -->
+    <section id="tab-models" class="tab-panel" role="tabpanel">
+      <div class="panel">
+        <h2>Mathematical Models</h2>
+        <p class="panel-intro">Three contrasting real-world dynamical systems, each with analytical validation and policy decision framework.</p>
+      </div>
+
+      <div class="model-cards">
+        <div class="model-card" data-model="bike-share">
+          <h3>Bike-Share Network & Station Collapse</h3>
+          <div class="model-eq">
+            <p><strong>State:</strong> b<sub>i</sub>(t) = bikes at station i</p>
+            <p><strong>ODE:</strong> db<sub>i</sub>/dt = &lambda;<sub>i</sub>(1 - P<sub>full</sub>) &minus; &mu;<sub>i</sub>&#183;r&#183;(1 - P<sub>empty</sub>)</p>
+            <p><strong>Conservation:</strong> b<sub>i</sub> + d<sub>i</sub> = C (bikes + docks = capacity)</p>
+            <p><strong>Tipping point:</strong> r<sub>crit</sub> = &Sigma;&lambda;<sub>i</sub> / &Sigma;&mu;<sub>i</sub></p>
+          </div>
+          <p class="model-desc">Multi-station nonlinear coupled ODE with M/M/1 queue validation. Computes stockout probability, empty-station fraction, rider abandonment, and the exact return-rate threshold where the system collapses.</p>
+          <button class="btn btn-secondary load-model" data-model="bike-share">Load Model</button>
+        </div>
+
+        <div class="model-card" data-model="er-surge">
+          <h3>Hospital ER Triage Queue Under Surge</h3>
+          <div class="model-eq">
+            <p><strong>State:</strong> Q(t) = patients in system</p>
+            <p><strong>Fluid ODE:</strong> dQ/dt = &lambda;(t) &minus; &mu;&#183;min(Q, c)</p>
+            <p><strong>Erlang-C:</strong> P(wait) = [a<sup>c</sup>/(c!&#183;(1&minus;&rho;))] / [&Sigma;<sub>k=0</sub><sup>c-1</sup> a<sup>k</sup>/k! + a<sup>c</sup>/(c!&#183;(1&minus;&rho;))]</p>
+            <p><strong>Little's Law:</strong> W<sub>q</sub> = L<sub>q</sub> / &lambda;</p>
+          </div>
+          <p class="model-desc">M/M/c queue with time-varying arrival fluid ODE. Exact Erlang-C steady-state validation when &rho; &lt; 1, transient surge trajectory, and extra-staff break-even decision rule.</p>
+          <button class="btn btn-secondary load-model" data-model="er-surge">Load Model</button>
+        </div>
+
+        <div class="model-card" data-model="reservoir">
+          <h3>Watershed Reservoir Drought Tipping Point</h3>
+          <div class="model-eq">
+            <p><strong>State:</strong> S(t) = storage (acre-feet)</p>
+            <p><strong>ODE:</strong> dS/dt = I(t) &minus; E(S) &minus; W</p>
+            <p><strong>Evaporation:</strong> E(S) = e<sub>0</sub>&#183;(S/S<sub>max</sub>)<sup>&alpha;</sup></p>
+            <p><strong>Equilibrium:</strong> S* = S<sub>max</sub>&#183;((I&minus;W)/e<sub>0</sub>)<sup>1/&alpha;</sup></p>
+            <p><strong>Saddle-node:</strong> W<sub>crit</sub> = I &minus; e<sub>0</sub>/4</p>
+          </div>
+          <p class="model-desc">Nonlinear storage-area evaporation ODE with exact analytical equilibrium finder, fold bifurcation threshold, and rationing trigger decision rule. Bistable variant exhibits true saddle-node bifurcation.</p>
+          <button class="btn btn-secondary load-model" data-model="reservoir">Load Model</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3>Assumptions & Limitations</h3>
+        <div class="assumptions-grid">
+          <div>
+            <h4>Bike-Share Model</h4>
+            <ul>
+              <li>Homogeneous stations with identical arrival/departure rates</li>
+              <li>M/M/1 queue approximation for stockout/full probabilities</li>
+              <li>Constant return rate (no time variation)</li>
+              <li>Deterministic demand (no stochastic variation)</li>
+            </ul>
+          </div>
+          <div>
+            <h4>ER Surge Model</h4>
+            <ul>
+              <li>Poisson arrivals, exponential service times (M/M/c)</li>
+              <li>Fluid approximation for transient dynamics</li>
+              <li>No patient priority/triage categories</li>
+              <li>Single server pool (no specialized roles)</li>
+            </ul>
+          </div>
+          <div>
+            <h4>Reservoir Model</h4>
+            <ul>
+              <li>Sinusoidal seasonal inflow variation</li>
+              <li>Power-law or parabolic evaporation function</li>
+              <li>Constant withdrawal demand</li>
+              <li>No groundwater interaction or water rights constraints</li>
+            </ul>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Validation Tab -->
+    <section id="tab-validation" class="tab-panel" role="tabpanel">
+      <div class="panel">
+        <h2>Analytical Validation Suite</h2>
+        <p class="panel-intro">Live comparison of numerical RK4 against closed-form analytical solutions. All tests run in real time.</p>
+        <button id="run-validation" class="btn btn-primary">Run Validation Suite</button>
+      </div>
+
+      <div id="validation-results" class="hidden">
+        <div class="panel">
+          <h3>Convergence Order Verification</h3>
+          <div id="convergence-chart" class="chart-container"></div>
+          <div id="convergence-table" class="table-wrapper"></div>
+        </div>
+
+        <div class="panel">
+          <h3>Validation Test Results</h3>
+          <div id="validation-tests" class="validation-grid"></div>
+        </div>
+
+        <div class="panel">
+          <h3>Conservation & Invariant Checks</h3>
+          <div id="conservation-results" class="metrics-grid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Sensitivity Tab -->
+    <section id="tab-sensitivity" class="tab-panel" role="tabpanel">
+      <div class="panel">
+        <h2>Sensitivity & Uncertainty Analysis</h2>
+        <p class="panel-intro">Tornado diagrams, 2D decision-flip frontiers, and Monte Carlo stability analysis.</p>
+        <button id="run-sensitivity" class="btn btn-primary">Run Sensitivity Analysis</button>
+      </div>
+
+      <div id="sensitivity-results" class="hidden">
+        <div class="panel">
+          <h3>Tornado Sensitivity Diagram</h3>
+          <p class="panel-note">Parameters ranked by swing on the decision metric. Longer bars = more influential.</p>
+          <div id="tornado-chart" class="chart-container"></div>
+        </div>
+
+        <div class="panel">
+          <h3>2D Decision-Flip Frontier</h3>
+          <p class="panel-note">Heatmap showing where the recommended policy flips. Directly answers: "What would change your recommendation?"</p>
+          <div class="frontier-controls">
+            <label>Parameter 1: <select id="frontier-param1"></select></label>
+            <label>Parameter 2: <select id="frontier-param2"></select></label>
+            <button id="update-frontier" class="btn btn-secondary">Update</button>
+          </div>
+          <div id="frontier-chart" class="chart-container"></div>
+          <div id="frontier-legend" class="chart-legend"></div>
+        </div>
+
+        <div class="panel">
+          <h3>Monte Carlo Recommendation Stability</h3>
+          <p class="panel-note">Seeded deterministic sampling (Mulberry32 PRNG). Shows percentile bands and flip probability.</p>
+          <div id="monte-carlo-chart" class="chart-container"></div>
+          <div id="monte-carlo-stats" class="metrics-grid"></div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Methodology Tab -->
+    <section id="tab-methodology" class="tab-panel" role="tabpanel">
+      <div class="panel">
+        <h2>Methodology</h2>
+      </div>
+
+      <div class="panel">
+        <h3>Numerical Integration: Classical RK4</h3>
+        <div class="method-content">
+          <p>The core integrator uses the classical 4th-order Runge-Kutta method:</p>
+          <div class="equation-block">
+            <p>k<sub>1</sub> = f(t, y)</p>
+            <p>k<sub>2</sub> = f(t + h/2, y + h&#183;k<sub>1</sub>/2)</p>
+            <p>k<sub>3</sub> = f(t + h/2, y + h&#183;k<sub>2</sub>/2)</p>
+            <p>k<sub>4</sub> = f(t + h, y + h&#183;k<sub>3</sub>)</p>
+            <p>y(t + h) = y(t) + (h/6)&#183;(k<sub>1</sub> + 2k<sub>2</sub> + 2k<sub>3</sub> + k<sub>4</sub>)</p>
+          </div>
+          <p><strong>Adaptive step-halving:</strong> Each step compares one full step against two half steps. The Richardson error estimate is |y<sub>full</sub> &minus; y<sub>half</sub>| / (2<sup>4</sup> &minus; 1) = |diff| / 15. Step size adapts to maintain error below tolerance.</p>
+          <p><strong>Convergence verification:</strong> Empirical order p is estimated from error ratios at h, h/2, h/4: p &asymp; log<sub>2</sub>(E<sub>h</sub>/E<sub>h/2</sub>). Verified p &asymp; 4.00 across all test problems.</p>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3>Queueing Theory: Erlang-C</h3>
+        <div class="method-content">
+          <p>For M/M/c queues with arrival rate &lambda;, service rate &mu; per server, and c servers:</p>
+          <div class="equation-block">
+            <p>&rho; = &lambda; / (c&#183;&mu;) &nbsp;&nbsp; (utilization, must be &lt; 1 for stability)</p>
+            <p>a = &lambda; / &mu; &nbsp;&nbsp; (offered load in Erlangs)</p>
+            <p>P(wait) = [a<sup>c</sup>/(c!&#183;(1&minus;&rho;))] / [&Sigma;<sub>k=0</sub><sup>c-1</sup> a<sup>k</sup>/k! + a<sup>c</sup>/(c!&#183;(1&minus;&rho;))]</p>
+            <p>L<sub>q</sub> = P(wait)&#183;&rho;/(1&minus;&rho;) &nbsp;&nbsp; W<sub>q</sub> = L<sub>q</sub>/&lambda; &nbsp;&nbsp; (Little's Law)</p>
+          </div>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3>Bifurcation Analysis</h3>
+        <div class="method-content">
+          <p>The reservoir model exhibits a saddle-node (fold) bifurcation. For the bistable variant with parabolic evaporation E(S) = e<sub>0</sub>&#183;x&#183;(1&minus;x) where x = S/S<sub>max</sub>:</p>
+          <div class="equation-block">
+            <p>dS/dt = I &minus; e<sub>0</sub>&#183;x&#183;(1&minus;x) &minus; W = 0</p>
+            <p>e<sub>0</sub>&#183;x<sup>2</sup> &minus; e<sub>0</sub>&#183;x + (I &minus; W) = 0</p>
+            <p>x = [1 &plusmn; &radic;(1 &minus; 4(I&minus;W)/e<sub>0</sub>)] / 2</p>
+            <p><strong>Fold condition:</strong> discriminant = 0 &rArr; W<sub>crit</sub> = I &minus; e<sub>0</sub>/4</p>
+          </div>
+          <p>Below W<sub>crit</sub>: two equilibria exist (stable high-water, unstable low-water). Above W<sub>crit</sub>: system collapses to empty state. This is the tipping point.</p>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3>Sensitivity Analysis Methods</h3>
+        <div class="method-content">
+          <p><strong>One-at-a-time (OAT) Tornado:</strong> Each parameter varied from low to high while others held at baseline. Parameters ranked by |output(high) &minus; output(low)|.</p>
+          <p><strong>2D Decision-Flip Frontier:</strong> Grid sweep over two parameters. Cells colored by recommended policy. Boundary cells identify exact flip thresholds.</p>
+          <p><strong>Latin Hypercube Monte Carlo:</strong> Stratified sampling ensures uniform coverage of parameter space. Seeded Mulberry32 PRNG ensures deterministic reproducibility. Produces 5th/50th/95th percentile bands and recommendation flip probability.</p>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3>Guided Demo: 5-Step Workflow</h3>
+        <div class="guided-demo">
+          <div class="demo-step" data-step="1">
+            <span class="step-number">1</span>
+            <div class="step-content">
+              <h4>Select Scenario</h4>
+              <p>Choose from three contrasting dynamical systems: bike-share networks, ER surge queues, or reservoir drought tipping points.</p>
+            </div>
+          </div>
+          <div class="demo-step" data-step="2">
+            <span class="step-number">2</span>
+            <div class="step-content">
+              <h4>Run Simulation</h4>
+              <p>Execute the numerical model. RK4 integration computes the system trajectory and key performance metrics.</p>
+            </div>
+          </div>
+          <div class="demo-step" data-step="3">
+            <span class="step-number">3</span>
+            <div class="step-content">
+              <h4>Review Decision Card</h4>
+              <p>See the recommended policy, expected net benefit, decision stability, and exact flip threshold.</p>
+            </div>
+          </div>
+          <div class="demo-step" data-step="4">
+            <span class="step-number">4</span>
+            <div class="step-content">
+              <h4>Validate & Stress-Test</h4>
+              <p>Run the analytical validation suite. Verify O(h^4) convergence, conservation laws, and Erlang-C exactness.</p>
+            </div>
+          </div>
+          <div class="demo-step" data-step="5">
+            <span class="step-number">5</span>
+            <div class="step-content">
+              <h4>Explore Sensitivity</h4>
+              <p>Generate tornado diagrams, 2D flip frontiers, and Monte Carlo stability bands. Answer: "What would change your recommendation?"</p>
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <!-- Export Tab -->
+    <section id="tab-export" class="tab-panel" role="tabpanel">
+      <div class="panel">
+        <h2>Export & Reproducibility</h2>
+        <p class="panel-intro">Export simulation results, full reproducible state, and auto-generated decision briefs.</p>
+      </div>
+
+      <div class="export-grid">
+        <div class="export-card">
+          <h3>CSV Time Series</h3>
+          <p>Export trajectory data as CSV with spreadsheet formula-injection escaping.</p>
+          <button id="export-csv" class="btn btn-secondary" disabled>Download CSV</button>
+        </div>
+
+        <div class="export-card">
+          <h3>JSON State</h3>
+          <p>Full reproducible state with parameters, results, and verification digest (FNV-1a hash).</p>
+          <button id="export-json" class="btn btn-secondary" disabled>Download JSON</button>
+        </div>
+
+        <div class="export-card">
+          <h3>Decision Brief</h3>
+          <p>Auto-generated Markdown brief with computed numbers, sensitivity rankings, and flip thresholds.</p>
+          <button id="export-md" class="btn btn-secondary" disabled>Download Markdown</button>
+        </div>
+      </div>
+
+      <div class="panel">
+        <h3>Reproducibility Statement</h3>
+        <p>All simulations are fully deterministic. The Monte Carlo analysis uses a seeded Mulberry32 PRNG (zero <code>unseeded Math.random</code> calls). The same inputs always produce the same outputs. The JSON export includes an FNV-1a verification digest to detect tampering.</p>
+      </div>
+    </section>
+  </main>
+
+  <footer class="app-footer">
+    <p>Equilibria v1.0.0 | Zero-dependency offline-first mathematical modeling</p>
+    <p>Global Mathematical Modeling & Innovation Challenge (GIL) 2026</p>
+    <p class="ai-disclosure">AI coding assistance: Mistral Vibe / Gemini. Deterministic automated verification.</p>
+  </footer>
+
+  <script type="module" src="src/ui/app.js"></script>
+</body>
+</html>
