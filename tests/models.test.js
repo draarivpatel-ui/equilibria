@@ -618,6 +618,23 @@ describe('computeERPolicies', () => {
       ER_DEFAULTS.extraStaffCostPerHour;
     assert.ok(Math.abs(es.cost - expectedCost) < 1e-10);
   });
+
+  test('REGRESSION: all three ER policies use consistent -(waitCost + policyCost) basis', () => {
+    const policies = computeERPolicies({});
+    for (const p of policies) {
+      const expected = -(p.metrics.waitCostPerDay + p.cost);
+      assert.ok(Math.abs(p.netBenefit - expected) < 1e-10,
+        `Policy ${p.id} netBenefit (${p.netBenefit}) should equal -(waitCost + cost) (${expected})`);
+    }
+    const sq = policies.find(p => p.id === 'status-quo');
+    const es = policies.find(p => p.id === 'extra-staff');
+    const dv = policies.find(p => p.id === 'divert-non-emergency');
+    // At defaults, sqWaitCost (~$221) < extraStaffCost ($360), so Status Quo must beat Extra Staff
+    assert.ok(sq.netBenefit > es.netBenefit,
+      `Status Quo (${sq.netBenefit}) should beat Extra Staff (${es.netBenefit}) when staff cost exceeds saved wait cost`);
+    assert.ok(dv.netBenefit > sq.netBenefit,
+      `Diversion (${dv.netBenefit}) should beat Status Quo (${sq.netBenefit})`);
+  });
 });
 
 // ============================================================================

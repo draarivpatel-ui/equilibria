@@ -533,7 +533,8 @@ export function computeERPolicies(params) {
   const surgeHours = p.surgeEndHour - p.surgeStartHour;
   const extraStaffCost = p.extraDoctors * surgeHours * p.extraStaffCostPerHour;
   const extraStaffWaitCost = extraStaff.metrics.waitCostPerDay;
-  const extraStaffNetBenefit = sqWaitCost - extraStaffWaitCost - extraStaffCost;
+  // Consistent absolute daily net value basis across all three policies: -(waitCost + policyCost)
+  const extraStaffNetBenefit = -(extraStaffWaitCost + extraStaffCost);
 
   // Policy C: Divert Non-Emergency (real re-simulation with reduced surge)
   const divert = runERSimulation({
@@ -542,7 +543,7 @@ export function computeERPolicies(params) {
     _skipPolicies: true,
   });
   const divertWaitCost = divert.metrics.waitCostPerDay;
-  const divertNetBenefit = sqWaitCost - divertWaitCost - p.diversionCostPerDay;
+  const divertNetBenefit = -(divertWaitCost + p.diversionCostPerDay);
 
   return [
     {
