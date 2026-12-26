@@ -23,17 +23,17 @@ The application implements three contrasting real-world dynamical systems, each 
 
 Inspired by the GIL featured prompt: *"What happens to a bike-share station when return rates fall?"*
 
-**Model:** Coupled heterogeneous 5-station nonlinear ODE system where each station j tracks bike inventory B_j(t) in [0, C]. Heterogeneous station demand weights d_i = baseDepartureRate * w_i and a row-stochastic origin-destination transfer matrix W[i][j] couple rider departures at station i to inbound arrivals across stations j (perturbing station 0 measurably changes station 1's derivative). Smooth physical availability factors scale fulfilled departures to zero as B approaches 0 and fulfilled returns to zero as B approaches C. Explicit rebalancing transfers model truck dispatch. The network exhibits an exact coupled critical return-rate threshold r_crit = 0.8211 derived from summing the ODE balance over all stations at B_min.
+**Model:** Coupled heterogeneous 5-station nonlinear ODE system where each station j tracks bike inventory B_j(t) in [0, C]. Heterogeneous station demand weights d_i = baseDepartureRate * w_i and a row-stochastic origin-destination transfer matrix W[i][j] couple rider departures at station i to inbound arrivals across stations j (perturbing station 0 measurably changes station 1's derivative). Smooth physical availability factors scale fulfilled departures to zero as B approaches 0 and fulfilled returns to zero as B approaches C. Explicit rebalancing transfers model truck dispatch. Summing the ODE balance over all five stations at uniform B_min = 1 yields the exact network-total critical return-rate threshold r_crit = 0.8211; at r = r_crit, total fleet drift sums to zero while individual asymmetric stations still gain or lose bikes (dB/dt = [-0.155, +0.006, +0.097, +0.007, +0.045] bikes/hr), which is why rebalancing remains worthwhile until r = 0.8614.
 
 **Key Results:**
-- Exact coupled critical return-rate threshold: r_crit = availOut(B_min) / (availIn(B_min) * (c * availOut(B_min) + (1 - c))) = 0.8211
+- Exact network-total critical return-rate threshold: r_crit = availOut(B_min) / (availIn(B_min) * (c * availOut(B_min) + (1 - c))) = 0.8211 (balances total fleet sum_j dB_j/dt = 0 at uniform B_min = 1; individual stations still drift due to asymmetric demand and OD flows)
 - Smooth availability: availOut(B) = B/(B+kEmpty), availIn(B) = (C-B)/((C-B)+kFull)
 - Distinct 5-station trajectories (Downtown Hub, Transit Center, University, Waterfront, Residential)
 - Completed trips and lost trips integrated from the actual 24-hour coupled trajectory
 - Parameterized economics in $/day: tripValue ($4.50), lostTripPenalty ($3.50), rebalancingCostPerBike ($2.00), truckFixedCost ($65/day), expansionDailyCost ($110/day)
-- Non-vacuous policy flip across returnRate in [0.3, 1.2]: Targeted Rebalancing wins for returnRate < 0.8614 (including default 0.85 at +$1,258.95/day), flipping sharply to Status Quo above 0.8614 ($16.48/day baseline margin); Full Fleet Expansion wins in low-return, high-truck-cost regions of the 2D frontier
+- Non-vacuous policy flip across returnRate in [0.3, 1.2]: Targeted Rebalancing wins for returnRate < 0.8614 (including default 0.85 at +$1,258.95/day vs Status Quo +$1,242.46/day and Full Fleet Expansion +$1,241.98/day), flipping sharply to Status Quo above 0.8614 ($16.48/day baseline margin); Full Fleet Expansion wins in low-return, high-truck-cost regions of the 2D frontier
 - Three-policy comparison: Status Quo vs. Targeted Rebalancing vs. Full Fleet Expansion, all real re-simulations with zero hardcoded multipliers
-- Verified: returnRate > r_crit stays healthy (emptyStationFraction near 0), returnRate < r_crit drains stations (emptyStationFraction up to 78.7%)
+- Verified: above r_crit the network total stops draining while asymmetric stations still benefit from rebalancing; below r_crit network-wide drain spikes stockouts (emptyStationFraction up to 78.7%; at r = 0.534, Status Quo hits 67.4% empty at +$260.98/day vs Targeted Rebalancing at 0.0% empty and +$1,050.71/day)
 
 **Decision Answer:** The recommended policy (with explicit $/day units), the Hero Decision Evidence charts with shaded regimes and r_crit marker, and the exact parameter flip threshold(s) with direction and dollar margin at stake.
 
@@ -104,13 +104,13 @@ Inspired by the GIL featured prompt: *"What happens to a bike-share station when
 
 - **High-contrast scientific UI:** Light/dark toggle, responsive SVG charts with viewBox.
 - **Zero external dependencies:** No CDNs, no external fonts, no unseeded Math.random.
-- **Offline-first:** Service worker with prefix-scoped cache cleanup (equilibria-v7).
+- **Offline-first:** Service worker with prefix-scoped cache cleanup (equilibria-v8).
 - **3-step Show me walkthrough:** Interactive spotlight tour of the bike-share decision, reservoir tipping point, and RK4 convergence validation. Closing the tour restores the visitor's exact slider overrides.
 - **WCAG AA chart labels:** Every chart text label resolves through dedicated per-theme tokens verified at >= 4.5:1 contrast against the chart background in both light and dark themes (raw series colors are used for lines and swatches only).
 - **WCAG 1.4.11 form-control borders:** Every interactive control boundary (selects, buttons, clickable demo cards, slider thumb) resolves through a dedicated `--control-border` token verified at >= 3.2:1 against all background surfaces in both themes, and mobile touch targets stay >= 44px tall at the 640px breakpoint.
 - **Honest edge-case copy:** Unstable queues (utilization >= 1) render "Unstable (utilization >= 1)" in the Key Metrics card, Markdown brief, and JSON export instead of Infinity; tied policies read "Tied: A and B (difference $0.00/day)"; flip transitions agree exactly across the verdict banner, Decision Card, summary, and exports.
 - **Reproducible exports:** CSV (with formula-injection escaping), JSON (with FNV-1a verification digest), and auto-generated Markdown Decision Evidence Brief.
-- **Comprehensive test suite:** 464 tests via node --test (464/464 passing), plus 253 static checks via npm run check (253/253 passing, 0 warnings, 0 errors).
+- **Comprehensive test suite:** 465 tests via node --test (465/465 passing), plus 253 static checks via npm run check (253/253 passing, 0 warnings, 0 errors).
 - **Automated compliance checks:** npm run check validates syntax, zero external URLs, zero unseeded Math.random, zero personal paths, zero em/en dashes, and more.
 
 ---
@@ -152,7 +152,7 @@ Inspired by the GIL featured prompt: *"What happens to a bike-share station when
 ## How to Run
 
 ```bash
-# Run the test suite (464 tests)
+# Run the test suite (465 tests)
 npm test
 
 # Run compliance checks
@@ -172,7 +172,7 @@ No build step. No npm install required. Zero dependencies.
 | File | Purpose |
 |------|---------|
 | index.html | Application shell with all tabs and panels |
-| sw.js | Service worker for offline-first caching (equilibria-v7) |
+| sw.js | Service worker for offline-first caching (equilibria-v8) |
 | src/engine/ode.js | RK4 integrator with adaptive step-halving |
 | src/engine/models.js | Three dynamical system models |
 | src/engine/sensitivity.js | Tornado, frontier, Monte Carlo, validation |
@@ -201,7 +201,7 @@ No build step. No npm install required. Zero dependencies.
 
 ## AI Disclosure
 
-This project was developed with AI coding assistance. The AI assistant contributed to code architecture, implementation, test suite development, and documentation. All numerical algorithms are implemented in deterministic JavaScript and verified through automated testing against closed-form analytical solutions. The convergence order, Erlang-C identities, bifurcation thresholds, and conservation invariants are all machine-verified. No AI-generated numerical results are presented without deterministic computational verification.
+Claude Code, Codex, Gemini, and Mistral Vibe assisted with code architecture, implementation, test generation, and adversarial mathematical review under solo developer direction; the demo video uses synthesized narration. Every numerical solver, analytical identity, conservation residual, and policy comparison runs deterministically in local JavaScript and is verified directly by the 465-test automated suite, 253 static compliance checks, and live browser checks.
 
 ---
 

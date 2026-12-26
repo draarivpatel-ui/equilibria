@@ -1,11 +1,11 @@
 /**
  * Equilibria Service Worker
  * Offline-first caching with strictly prefix-scoped cleanup.
- * Cache name: equilibria-v7
+ * Cache name: equilibria-v8
  * Cleanup: only deletes caches starting with 'equilibria-'
  */
 
-const CACHE_NAME = 'equilibria-v7';
+const CACHE_NAME = 'equilibria-v8';
 const CACHE_PREFIX = 'equilibria-';
 
 const PRECACHE_URLS = [

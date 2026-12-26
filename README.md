@@ -12,7 +12,7 @@ Equilibria is a flagship mathematical modeling web application that embodies the
 
 Three contrasting real-world dynamical systems are implemented:
 
-1. **Urban Bike-Share Rebalancing & Station Collapse Prevention**: Coupled heterogeneous 5-station nonlinear ODE with an origin-destination rider transfer matrix, smooth physical availability factors, explicit rebalancing transfers, and an exact coupled critical return-rate threshold (`r_crit = 0.8211`) with non-vacuous policy flips across `returnRate` in `[0.3, 1.2]` (`$/day`).
+1. **Urban Bike-Share Rebalancing & Station Collapse Prevention**: Coupled heterogeneous 5-station nonlinear ODE with an origin-destination rider transfer matrix, smooth physical availability factors, explicit rebalancing transfers, and an exact network-total critical return-rate threshold (`r_crit = 0.8211`, where total fleet drift sums to zero while individual asymmetric stations still gain or lose bikes) with non-vacuous policy flips across `returnRate` in `[0.3, 1.2]` (`$/day`).
 2. **Hospital ER Triage Queue Under Surge**: M/M/c Erlang-C steady-state validation (baseline `rho = 0.75 < 1`) with transient fluid ODE surge trajectory (`lambda_surge = 9.6/hr > capacity = 8.0/hr`) and three-regime re-simulated policy comparison (`Status Quo -> Divert Non-Emergency -> Hire Extra Staff` on a unified `-(waitCost + policyCost)` `$/day` basis).
 3. **Watershed Reservoir Drought Tipping Point**: Nonlinear storage-area evaporation ODE with smooth zero-floor protection, C-infinity logistic drought rationing trigger (zero chattering under fixed-step RK4), exact unforced analytical equilibrium (`seasonalAmplitude = 0`, 5000-day steady state), separate 365-day seasonal transient deviation reporting, and critical depletion/rationing thresholds (`$/year`).
 
@@ -47,7 +47,7 @@ Three contrasting real-world dynamical systems are implemented:
 - WCAG AA chart labels: every chart text label resolves through dedicated per-theme `--chart-label-*` tokens verified at >= 4.5:1 against the chart background in both themes (chart-contrast.js); raw series colors are used for lines and swatches only
 - WCAG 1.4.11 form-control borders: every interactive control boundary (selects, buttons, clickable demo cards, slider thumb) resolves through a dedicated `--control-border` token verified at >= 3.2:1 against all background surfaces in both themes, and mobile touch targets stay >= 44px tall at the 640px breakpoint
 - Sensitivity tab state separation (sensitivity-panel.js): the Decision tab's quick sensitivity payload and the full Sensitivity-tab analysis live in separate state fields, so slider moves mark the tab analysis stale (with a notice) instead of crashing the frontier Update button; re-running always uses the active merged parameters
-- Offline-first with service worker (equilibria-v7, prefix-scoped cleanup)
+- Offline-first with service worker (equilibria-v8, prefix-scoped cleanup)
 
 ## Quick Start
 
@@ -210,7 +210,7 @@ Network-aggregate critical return rate derived from summing `dB_j/dt = 0` over a
 r_crit = availOut(B_min) / (availIn(B_min) * (c * availOut(B_min) + (1 - c)))
 ```
 
-At defaults (`r_crit = 0.8211`), when `returnRate < r_crit`, network-wide steady-state bikes collapse below `B_min` and empty-station stockouts spike sharply. Sweeping `returnRate` across `[0.3, 1.2]` produces a sharp, economically meaningful policy flip at `returnRate = 0.8614` (`Targeted Rebalancing -> Status Quo`), while `Full Fleet Expansion` wins in low-return, high-truck-cost regions of the 2D frontier. All economics (`completedTripsPerDay`, `lostTripsPerDay`, `netBenefitPerDay` in `$/day`) are integrated from the actual 24-hour trajectory, and all three policies are real re-simulations with zero hardcoded multipliers.
+At defaults (`r_crit = 0.8211`), `r_crit` is the **network-total mass-balance threshold** (`sum_j dB_j/dt = 0` at uniform `B_min = 1`): when `returnRate < r_crit`, total network inventory collapses below `B_min` and empty-station stockouts spike sharply. At `returnRate = r_crit`, individual stations still experience nonzero net drift (`dB/dt = [-0.155, +0.006, +0.097, +0.007, +0.045]` bikes/hr) because of heterogeneous demand weights and the asymmetric origin-destination transfer matrix. That per-station imbalance explains why **Targeted Rebalancing** (`+$1,258.95/day`) beats **Status Quo** (`+$1,242.46/day`) at default `returnRate = 0.85 > r_crit`, flipping cleanly to `Status Quo` only above `returnRate = 0.8614`, while `Full Fleet Expansion` (`+$1,241.98/day` at defaults) wins in low-return, high-truck-cost regions of the 2D frontier. All economics (`completedTripsPerDay`, `lostTripsPerDay`, `netBenefitPerDay` in `$/day`) are integrated from the actual 24-hour trajectory, and all three policies are real re-simulations with zero hardcoded multipliers.
 
 ## Testing
 
@@ -218,7 +218,7 @@ At defaults (`r_crit = 0.8211`), when `returnRate < r_crit`, network-wide steady
 npm test
 ```
 
-Runs 464 tests via `node --test` (464/464 passing), plus 253 static checks via `npm run check` (253/253 passing, 0 warnings, 0 errors). Covering:
+Runs 465 tests via `node --test` (465/465 passing), plus 253 static checks via `npm run check` (253/253 passing, 0 warnings, 0 errors). Covering:
 
 - RK4 single-step exactness (polynomial, exponential, harmonic)
 - Convergence order verification (O(h^4))
@@ -244,7 +244,7 @@ Runs 464 tests via `node --test` (464/464 passing), plus 253 static checks via `
 - Markdown brief generation
 - Scenario parameter slider definitions (3 per scenario, exact models.js parameter names, defaults in range)
 - Custom parameter overrides shift outcomes, cross the decision flip thresholds cleanly (bike-share 0.8614, ER 1.4936 and 2.8004), and never mutate the preset defaults; Reset restores the exact baseline numbers
-- Zero AI vendor names across all repository files, the HTML shell, and Markdown/JSON/CSV exports
+- Zero AI vendor names in runtime code, HTML shell, and Markdown/JSON/CSV exports, with explicit competition-required tool disclosure in README and Devpost docs
 - Honest ER surge cost-minimization verdict copy (lowest daily cost with savings vs status quo)
 - Unstable ER queue guards: `numDoctors = 3` (rho_base = 1) and arrivalRate >= 2 x numDoctors render "Unstable (utilization >= 1)" in the UI, Markdown brief, and JSON (null plus explicit status string), never Infinity or NaN
 - Flip transition direction: "rises above" keeps the stored below-to-above order, "drops below" reverses it, so the Decision Card, summary, verdict banner, and Markdown brief agree exactly (ER 1.4936 drops below: Divert Non-Emergency -> Status Quo)
@@ -294,7 +294,7 @@ All simulations are fully deterministic:
 
 ## AI Disclosure
 
-This project was developed with AI coding assistance. All numerical algorithms, analytical validations, and test suites were verified through deterministic automated testing. The AI assistant contributed to code structure, implementation, and test coverage. All mathematical results are computed by the deterministic JavaScript engine and verified against closed-form analytical solutions.
+Claude Code, Codex, Gemini, and Mistral Vibe assisted with code architecture, implementation, test generation, and adversarial mathematical review under solo developer direction; the demo video uses synthesized narration. Every numerical solver, analytical identity, conservation residual, and policy comparison is implemented in deterministic local JavaScript and verified directly by the 465-test automated suite, 253 static compliance checks, and live browser checks.
 
 ## License
 

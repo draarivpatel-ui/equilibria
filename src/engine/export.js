@@ -89,7 +89,7 @@ function sanitizeForJson(value) {
 export function createJsonExport(state) {
   const exportData = sanitizeForJson({
     format: 'equilibria-state',
-    version: '7.0.0',
+    version: '8.0.0',
     timestamp: new Date().toISOString(),
     ...state,
   });

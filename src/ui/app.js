@@ -461,7 +461,7 @@ function renderHeroEvidenceChart() {
       yFormat: (v) => `${Math.max(0, v).toFixed(0)}%`,
       regimes: [
         { min: low, max: rCrit, label: 'Collapse Regime (r < r_crit)', color: '#ef4444' },
-        { min: rCrit, max: high, label: 'Healthy Regime (r >= r_crit)', color: '#22c55e' },
+        { min: rCrit, max: high, label: 'Fleet-Balance Regime (r >= r_crit)', color: '#22c55e' },
       ],
       markers: [
         { x: rCrit, label: `r_crit = ${rCrit.toFixed(3)}`, color: '#ef4444', dashed: true },
@@ -654,7 +654,7 @@ function renderMetrics() {
     maxStorage: 'Max Storage (AF)',
     avgStorage: 'Avg Storage (AF)',
     finalStorage: 'Final Storage (AF)',
-    rCrit: 'Critical Return Rate (r_crit)',
+    rCrit: 'Network-Total Critical Return Rate (r_crit)',
     wqBaseMinutes: 'Baseline Queue Wait Wq (min)',
     wqSurgeMinutes: 'Surge Queue Wait Wq (min)',
   };

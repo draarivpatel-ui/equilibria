@@ -185,23 +185,23 @@ describe('v7 P2: mobile touch targets >= 44px at the 640px breakpoint', () => {
 });
 
 describe('v7 release sync', () => {
-  test('sw.js cache name is equilibria-v7 with no v6 leftover', () => {
+  test('sw.js cache name is equilibria-v8 with no v6 leftover', () => {
     const sw = readRepo('sw.js');
-    assert.ok(sw.includes('equilibria-v7'));
+    assert.ok(sw.includes('equilibria-v8'));
     assert.ok(!sw.includes('equilibria-v6'));
   });
 
-  test('version strings are synced at 7.0.0', () => {
-    assert.ok(readRepo('index.html').includes('Equilibria v7.0.0'));
+  test('version strings are synced at 8.0.0', () => {
+    assert.ok(readRepo('index.html').includes('Equilibria v8.0.0'));
     const pkg = JSON.parse(readRepo('package.json'));
-    assert.equal(pkg.version, '7.0.0');
-    assert.ok(readRepo('src/engine/export.js').includes("version: '7.0.0'"));
+    assert.equal(pkg.version, '8.0.0');
+    assert.ok(readRepo('src/engine/export.js').includes("version: '8.0.0'"));
   });
 
   test('check.js enforces the form-control border contrast guard', () => {
     const check = readRepo('scripts/check.js');
     assert.ok(check.includes('Form-Control Border Contrast'));
     assert.ok(check.includes("'control-border'"));
-    assert.ok(check.includes('equilibria-v7'));
+    assert.ok(check.includes('equilibria-v8'));
   });
 });

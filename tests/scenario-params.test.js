@@ -9,6 +9,7 @@ import {
   runERSimulation,
   runReservoirSimulation,
   reservoirAnalyticalEquilibrium,
+  bikeShareDerivative,
   BIKE_SHARE_DEFAULTS,
   ER_DEFAULTS,
   RESERVOIR_DEFAULTS,
@@ -235,19 +236,34 @@ describe('Custom Parameter Overrides Shift Outcomes', () => {
 // (b) ZERO AI VENDOR NAMES IN REPO, HTML, AND EXPORTS
 // ============================================================================
 
-describe('Zero AI Vendor Names', () => {
-  test('no vendor names anywhere in the repository files', () => {
+describe('Zero AI Vendor Names in Runtime & Exports', () => {
+  test('no vendor names anywhere in runtime code, tests, scripts, or HTML shell (docs name tools per GIL rule)', () => {
+    const allowedDocs = new Set(['README.md', 'DEVPOST_SUBMISSION_PACK.md']);
     const files = collectAllFiles(ROOT);
     assert.ok(files.length > 0);
     for (const file of files) {
+      const rel = file.replace(ROOT + '/', '');
+      if (allowedDocs.has(rel)) continue;
       let content;
       try {
         content = readFileSync(file, 'utf-8');
       } catch {
         continue;
       }
-      assertNoVendorNames(content, file.replace(ROOT + '/', ''));
+      assertNoVendorNames(content, rel);
     }
+  });
+
+  test('r_crit balances the network total while individual asymmetric stations still drift', () => {
+    const bs = runBikeShareSimulation({ ...BIKE_SHARE_DEFAULTS });
+    const rCrit = bs.metrics.rCrit;
+    assert.equal(rCrit.toFixed(4), '0.8211');
+    const bMinVec = Array(BIKE_SHARE_DEFAULTS.numStations).fill(BIKE_SHARE_DEFAULTS.serviceThreshold);
+    const deriv = bikeShareDerivative(0, bMinVec, { ...BIKE_SHARE_DEFAULTS, returnRate: rCrit });
+    const netSum = deriv.reduce((a, b) => a + b, 0);
+    assert.ok(Math.abs(netSum) < 1e-12, `network sum at r_crit must be 0, got ${netSum}`);
+    assert.ok(Math.min(...deriv) < -0.1, `at least one station still drains at r_crit: ${deriv}`);
+    assert.ok(Math.max(...deriv) > 0.05, `at least one station still gains at r_crit: ${deriv}`);
   });
 
   test('rendered HTML shell contains no vendor names and keeps the clean disclosure', () => {

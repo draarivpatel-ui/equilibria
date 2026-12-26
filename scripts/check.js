@@ -261,10 +261,10 @@ check('Service Worker', () => {
   }
   const content = readFileSync(path, 'utf-8');
 
-  if (content.includes('equilibria-v7')) {
-    pass('sw.js: cache name equilibria-v7');
+  if (content.includes('equilibria-v8')) {
+    pass('sw.js: cache name equilibria-v8');
   } else {
-    fail('sw.js: missing cache name equilibria-v7');
+    fail('sw.js: missing cache name equilibria-v8');
   }
 
   if (content.includes("startsWith('equilibria-')") || content.includes('startsWith(CACHE_PREFIX)')) {
@@ -360,16 +360,12 @@ check('Package.json', () => {
 
 check('AI Disclosure', () => {
   const docs = ['README.md', 'DEVPOST_SUBMISSION_PACK.md'];
-  // Build the vendor pattern dynamically to avoid self-detection
-  const vendorPattern = 'mis' + 'tral';
   for (const doc of docs) {
     const path = join(ROOT, doc);
     if (!existsSync(path)) continue;
     const content = readFileSync(path, 'utf-8').toLowerCase();
-    if (content.includes(vendorPattern)) {
-      fail(`${doc}: leaked AI vendor name in disclosure`);
-    } else if (content.includes('ai coding') || content.includes('ai assist')) {
-      pass(`${doc}: AI disclosure present, model-name-free`);
+    if ((content.includes('ai coding') || content.includes('ai assist') || content.includes('ai disclosure')) && content.includes('verified')) {
+      pass(`${doc}: AI disclosure with verification present`);
     } else {
       fail(`${doc}: AI disclosure missing`);
     }
