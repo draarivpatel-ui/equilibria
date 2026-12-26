@@ -132,12 +132,13 @@ export function generateDecisionBrief(modelResult, sensitivityResult, validation
   lines.push('');
 
   // Decision Card
+  const benefitUnits = modelResult.units?.benefit ?? (modelResult.model === 'reservoir' ? '$/year' : '$/day');
   lines.push('## Decision Card');
   lines.push('');
   lines.push(`| Field | Value |`);
   lines.push(`|-------|-------|`);
   lines.push(`| Recommended Policy | ${rec.name} |`);
-  lines.push(`| Expected Net Benefit | $${formatNumber(rec.netBenefit)} |`);
+  lines.push(`| Expected Net Benefit | $${formatNumber(rec.netBenefit)} (${benefitUnits}) |`);
 
   if (sensitivityResult?.monteCarlo) {
     const stability = (1 - sensitivityResult.monteCarlo.flipProbability) * 100;
@@ -165,7 +166,7 @@ export function generateDecisionBrief(modelResult, sensitivityResult, validation
   // Policy Comparison
   lines.push('## Policy Comparison');
   lines.push('');
-  lines.push('| Policy | Description | Net Benefit | Cost |');
+  lines.push(`| Policy | Description | Net Benefit (${benefitUnits}) | Cost (${benefitUnits}) |`);
   lines.push('|--------|-------------|-------------|------|');
   for (const policy of modelResult.policies) {
     const marker = policy.id === rec.id ? ' **(RECOMMENDED)**' : '';
@@ -177,9 +178,9 @@ export function generateDecisionBrief(modelResult, sensitivityResult, validation
   if (sensitivityResult?.tornado) {
     lines.push('## Sensitivity Analysis (Tornado)');
     lines.push('');
-    lines.push('Parameters ranked by swing on decision metric:');
+    lines.push(`Parameters ranked by swing on recommended-policy net benefit (${benefitUnits}):`);
     lines.push('');
-    lines.push('| Rank | Parameter | Swing | Low Delta | High Delta |');
+    lines.push(`| Rank | Parameter | Swing (${benefitUnits}) | Low Delta | High Delta |`);
     lines.push('|------|-----------|-------|-----------|------------|');
     sensitivityResult.tornado.rankings.forEach((r, i) => {
       lines.push(`| ${i + 1} | ${r.parameter} | ${formatNumber(r.swing)} | ${formatNumber(r.lowDelta)} | ${formatNumber(r.highDelta)} |`);
@@ -193,9 +194,9 @@ export function generateDecisionBrief(modelResult, sensitivityResult, validation
     lines.push('## Monte Carlo Stability');
     lines.push('');
     lines.push(`- Samples: ${mc.nSamples} (seed: ${mc.seed})`);
-    lines.push(`- 5th percentile: ${formatNumber(mc.percentiles.p5)}`);
-    lines.push(`- 50th percentile: ${formatNumber(mc.percentiles.p50)}`);
-    lines.push(`- 95th percentile: ${formatNumber(mc.percentiles.p95)}`);
+    lines.push(`- 5th percentile: $${formatNumber(mc.percentiles.p5)} (${benefitUnits})`);
+    lines.push(`- 50th percentile: $${formatNumber(mc.percentiles.p50)} (${benefitUnits})`);
+    lines.push(`- 95th percentile: $${formatNumber(mc.percentiles.p95)} (${benefitUnits})`);
     lines.push(`- Recommendation flip probability: ${(mc.flipProbability * 100).toFixed(1)}%`);
     lines.push('');
     lines.push('| Policy | Count | Share |');
@@ -210,10 +211,24 @@ export function generateDecisionBrief(modelResult, sensitivityResult, validation
   // Decision Flip Threshold
   if (sensitivityResult?.flipThreshold) {
     const ft = sensitivityResult.flipThreshold;
+    const paramLabel = ft.parameter || 'key parameter';
+    const paramUnits = ft.units ? ` ${ft.units}` : '';
+    const flipBenefitUnits = ft.benefitUnits || benefitUnits;
     lines.push('## Decision Flip Threshold');
     lines.push('');
     if (ft.noFlip) {
       lines.push(`No flip detected: policy remains **${ft.lowPolicy}** across the tested range.`);
+    } else if (Array.isArray(ft.flips) && ft.flips.length > 0) {
+      lines.push(`Detected ${ft.flips.length} policy transition(s) across **${paramLabel}**:`);
+      lines.push('');
+      for (const f of ft.flips) {
+        const fromName = f.fromPolicyName || f.fromPolicy;
+        const toName = f.toPolicyName || f.toPolicy;
+        const marginStr = typeof f.marginAtFlip === 'number'
+          ? ` (baseline margin at stake: $${formatNumber(f.marginAtFlip)} ${flipBenefitUnits})`
+          : '';
+        lines.push(`- **${paramLabel} = ${f.value.toFixed(4)}${paramUnits}**: **${fromName}** -> **${toName}**${marginStr}`);
+      }
     } else {
       lines.push(`**Exact flip threshold:** recommendation changes at ${ft.threshold?.toFixed(6)}`);
       lines.push(`- Below threshold: **${ft.lowPolicy}**`);

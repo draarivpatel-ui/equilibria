@@ -29,6 +29,7 @@ import {
 
 import {
   renderLineChart,
+  renderEvidenceChart,
   renderTornadoChart,
   renderHeatmap,
   renderPercentileBand,
@@ -69,6 +70,40 @@ const MODEL_NAMES = {
   'reservoir': 'Reservoir Drought Tipping Point',
 };
 
+const MODEL_META = {
+  'bike-share': {
+    benefitUnits: '$/day',
+    flipParam: 'returnRate',
+    flipParamLabel: 'returnRate',
+    flipParamUnits: 'return ratio',
+    flipRange: { low: 0.3, high: 1.2 },
+  },
+  'er-surge': {
+    benefitUnits: '$/day',
+    flipParam: 'surgeMultiplier',
+    flipParamLabel: 'surgeMultiplier',
+    flipParamUnits: 'x baseline',
+    flipRange: { low: 1.0, high: 3.0 },
+  },
+  'reservoir': {
+    benefitUnits: '$/year',
+    flipParam: 'baseWithdrawal',
+    flipParamLabel: 'baseWithdrawal',
+    flipParamUnits: 'AF/day',
+    flipRange: { low: 10, high: 70 },
+  },
+};
+
+const POLICY_COLORS = {
+  'status-quo': '#64748b',
+  'targeted-rebalancing': '#3b82f6',
+  'full-fleet-expansion': '#22c55e',
+  'extra-staff': '#22c55e',
+  'divert-non-emergency': '#f59e0b',
+  'trigger-based-rationing': '#f59e0b',
+  'demand-management-recycling': '#22c55e',
+};
+
 // ============================================================================
 // THEME
 // ============================================================================
@@ -92,7 +127,10 @@ function toggleTheme() {
   state.theme = state.theme === 'dark' ? 'light' : 'dark';
   applyTheme();
   // Re-render charts with new theme colors
-  if (state.modelResult) renderTrajectoryChart();
+  if (state.modelResult) {
+    renderHeroEvidenceChart();
+    renderTrajectoryChart();
+  }
   if (state.validationResult) renderValidationCharts();
   if (state.sensitivityResult) renderSensitivityCharts();
 }
@@ -127,10 +165,11 @@ function runSimulation() {
   const runner = MODEL_RUNNERS[modelId];
   state.modelResult = runner();
 
-  // Also run quick sensitivity for decision card
+  // Also run quick sensitivity for decision card and hero evidence chart
   state.sensitivityResult = runQuickSensitivity(modelId);
 
   renderDecisionCard();
+  renderHeroEvidenceChart();
   renderPolicyTable();
   renderTrajectoryChart();
   renderMetrics();
@@ -144,45 +183,44 @@ function runSimulation() {
 function runQuickSensitivity(modelId) {
   const runner = MODEL_RUNNERS[modelId];
   const defaults = MODEL_DEFAULTS[modelId];
+  const meta = MODEL_META[modelId];
 
+  // Always rank Tornado and Monte Carlo on the recommended-policy net benefit
+  const metricKey = 'recommendation.netBenefit';
   let paramRanges = {};
-  let metricKey = 'metrics.netSocialValue';
-  let flipParam = '';
-  let flipRange = { low: 0, high: 1 };
 
   if (modelId === 'bike-share') {
     paramRanges = {
-      returnRate: { low: 0.5, high: 1.0 },
+      returnRate: { low: 0.3, high: 1.2 },
       baseDepartureRate: { low: 2.0, high: 5.0 },
       lostTripPenalty: { low: 1.0, high: 5.0 },
-      rebalancingCostPerBike: { low: 2.0, high: 8.0 },
+      rebalancingCostPerBike: { low: 1.0, high: 8.0 },
     };
-    metricKey = 'metrics.netBenefitPerDay';
-    flipParam = 'returnRate';
-    flipRange = { low: 0.4, high: 1.0 };
   } else if (modelId === 'er-surge') {
     paramRanges = {
-      surgeMultiplier: { low: 1.2, high: 2.5 },
+      surgeMultiplier: { low: 1.0, high: 3.0 },
       baseArrivalRate: { low: 4.0, high: 10.0 },
       numDoctors: { low: 3, high: 6 },
       serviceRate: { low: 1.5, high: 3.0 },
     };
-    metricKey = 'metrics.waitCostPerDay';
-    flipParam = 'surgeMultiplier';
-    flipRange = { low: 1.0, high: 3.0 };
   } else if (modelId === 'reservoir') {
     paramRanges = {
       baseWithdrawal: { low: 20, high: 60 },
       baseInflow: { low: 30, high: 70 },
       evapCoeff: { low: 15, high: 45 },
     };
-    metricKey = 'metrics.netValue';
-    flipParam = 'baseWithdrawal';
-    flipRange = { low: 10, high: 70 };
   }
 
   const tornado = tornadoSensitivity(runner, defaults, paramRanges, metricKey);
-  const flipThreshold = findFlipThreshold(runner, defaults, flipParam, flipRange.low, flipRange.high);
+  const flipThreshold = findFlipThreshold(
+    runner,
+    defaults,
+    meta.flipParam,
+    meta.flipRange.low,
+    meta.flipRange.high,
+    1e-6,
+    { steps: 80, units: meta.flipParamUnits }
+  );
 
   // Quick Monte Carlo (fewer samples for UI responsiveness)
   const distributions = {};
@@ -194,10 +232,38 @@ function runQuickSensitivity(modelId) {
   return { tornado, flipThreshold, monteCarlo };
 }
 
+function formatSignedCurrency(val, units) {
+  const sign = val >= 0 ? '+' : '-';
+  return `${sign}$${formatNumber(Math.abs(val))} ${units}`;
+}
+
+function formatFlipTransition(flip, ft, benefitUnits) {
+  const paramName = ft.parameter || 'parameter';
+  const paramUnits = ft.units ? ` ${ft.units}` : '';
+  const cur = ft.currentValue;
+  let direction = 'crosses';
+  if (typeof cur === 'number' && isFinite(cur)) {
+    direction = flip.value >= cur ? 'rises above' : 'drops below';
+  }
+  const fromName = flip.fromPolicyName || flip.fromPolicy;
+  const toName = flip.toPolicyName || flip.toPolicy;
+  const marginStr = typeof flip.marginAtFlip === 'number'
+    ? `$${formatNumber(flip.marginAtFlip)} ${benefitUnits} margin`
+    : '';
+  return {
+    direction,
+    text: `${paramName} ${direction} ${flip.value.toFixed(4)}${paramUnits}: ${fromName} -> ${toName}`,
+    marginStr,
+  };
+}
+
 function renderDecisionCard() {
   const result = state.modelResult;
   const sens = state.sensitivityResult;
   if (!result) return;
+
+  const meta = MODEL_META[state.currentModel];
+  const benefitUnits = result.units?.benefit || meta.benefitUnits;
 
   const card = document.getElementById('decision-card');
   card.classList.remove('hidden');
@@ -206,43 +272,206 @@ function renderDecisionCard() {
   document.getElementById('decision-policy').textContent = result.recommendation.name;
 
   const benefit = result.recommendation.netBenefit;
-  document.getElementById('decision-benefit').textContent =
-    (benefit >= 0 ? '+' : '') + '$' + formatNumber(benefit);
+  document.getElementById('decision-benefit').textContent = formatSignedCurrency(benefit, benefitUnits);
 
   if (sens?.monteCarlo) {
     const stability = (1 - sens.monteCarlo.flipProbability) * 100;
     document.getElementById('decision-stability').textContent = stability.toFixed(1) + '%';
   }
 
+  const flipEl = document.getElementById('decision-flip');
   if (sens?.flipThreshold) {
     const ft = sens.flipThreshold;
-    if (ft.noFlip) {
-      document.getElementById('decision-flip').textContent = 'Stable across range';
+    if (ft.noFlip || !ft.flips || ft.flips.length === 0) {
+      flipEl.textContent = `No flip across ${ft.parameter} [${ft.range.low}, ${ft.range.high}] ${ft.units}`;
     } else {
-      document.getElementById('decision-flip').textContent =
-        `${ft.threshold?.toFixed(4)}`;
+      const itemsHtml = ft.flips.map((f) => {
+        const formatted = formatFlipTransition(f, ft, benefitUnits);
+        return `<div class="flip-entry">${escapeHtml(formatted.text)} <span class="flip-margin">(${escapeHtml(formatted.marginStr)})</span></div>`;
+      }).join('');
+      flipEl.innerHTML = `<div class="flip-list">${itemsHtml}</div>`;
     }
   }
 
-  // Summary text
+  // Summary text with explicit units and structured flip transitions
   const summary = document.getElementById('decision-summary');
   const topParam = sens?.tornado?.rankings?.[0];
-  let summaryText = `Recommended: ${result.recommendation.name}. ${result.recommendation.description}`;
+  let summaryText = `Recommended: ${result.recommendation.name} (${formatSignedCurrency(benefit, benefitUnits)}). ${result.recommendation.description}`;
   if (topParam) {
-    summaryText += ` Most sensitive to: ${topParam.parameter} (swing: ${formatNumber(topParam.swing)}).`;
+    summaryText += ` Most sensitive to ${topParam.parameter} (recommended-policy swing: $${formatNumber(topParam.swing)} ${benefitUnits}).`;
   }
-  if (sens?.flipThreshold && !sens.flipThreshold.noFlip) {
-    summaryText += ` Recommendation flips at ${sens.flipThreshold.threshold?.toFixed(4)}.`;
+  if (sens?.flipThreshold?.primaryFlip) {
+    const pf = sens.flipThreshold.primaryFlip;
+    const formatted = formatFlipTransition(pf, sens.flipThreshold, benefitUnits);
+    summaryText += ` Nearest flip when ${formatted.text} (${formatted.marginStr}).`;
   }
   summary.textContent = summaryText;
+}
+
+function renderHeroEvidenceChart() {
+  const result = state.modelResult;
+  const sens = state.sensitivityResult;
+  if (!result) return;
+
+  const panel = document.getElementById('hero-evidence-panel');
+  const grid = document.getElementById('hero-evidence-grid');
+  const c1 = document.getElementById('hero-evidence-chart-1');
+  const c2 = document.getElementById('hero-evidence-chart-2');
+  const titleEl = document.getElementById('hero-evidence-title');
+
+  panel.classList.remove('hidden');
+
+  const modelId = state.currentModel;
+  const runner = MODEL_RUNNERS[modelId];
+  const defaults = MODEL_DEFAULTS[modelId];
+  const meta = MODEL_META[modelId];
+  const benefitUnits = result.units?.benefit || meta.benefitUnits;
+  const ft = sens?.flipThreshold;
+
+  const sweepSteps = 45;
+  const { low, high } = meta.flipRange;
+  const xs = [];
+  for (let i = 0; i <= sweepSteps; i++) {
+    xs.push(low + ((high - low) * i) / sweepSteps);
+  }
+
+  // Evaluate policy net benefit curves (and emptyStationFraction for bike-share)
+  const policySeriesMap = {};
+  for (const pol of result.policies) {
+    policySeriesMap[pol.id] = {
+      name: pol.name,
+      color: POLICY_COLORS[pol.id] || '#3b82f6',
+      data: [],
+    };
+  }
+  const emptySqData = [];
+  const emptyTrData = [];
+
+  for (const x of xs) {
+    const sim = runner({ ...defaults, [meta.flipParam]: x, _skipSteadyStateCheck: true });
+    for (const pol of sim.policies) {
+      if (policySeriesMap[pol.id]) {
+        policySeriesMap[pol.id].data.push({ x, y: pol.netBenefit });
+      }
+    }
+    if (modelId === 'bike-share') {
+      const sqPol = sim.policies.find(p => p.id === 'status-quo');
+      const trPol = sim.policies.find(p => p.id === 'targeted-rebalancing');
+      emptySqData.push({ x, y: (sqPol?.metrics?.emptyStationFraction ?? 0) * 100 });
+      emptyTrData.push({ x, y: (trPol?.metrics?.emptyStationFraction ?? 0) * 100 });
+    }
+  }
+
+  const regimeBands = (ft?.regimes ?? []).map(reg => ({
+    min: reg.min,
+    max: reg.max,
+    label: reg.policyName,
+    color: POLICY_COLORS[reg.policy] || '#64748b',
+  }));
+
+  const flipMarkers = (ft?.flips ?? []).map(f => ({
+    x: f.value,
+    label: `Flip: ${f.value.toFixed(3)}`,
+    color: '#f59e0b',
+    dashed: true,
+  }));
+
+  if (modelId === 'bike-share') {
+    titleEl.textContent = 'Decision Evidence: Station Collapse & Policy Regimes vs Return Rate';
+    grid.classList.remove('single-chart');
+    c2.classList.remove('hidden');
+
+    const rCrit = result.metrics.rCrit;
+
+    // Chart 1: Empty Station Fraction (%) vs Return Rate with r_crit marker and shaded collapse zone
+    renderEvidenceChart(c1, {
+      title: 'Station Collapse vs Return Rate (r)',
+      xLabel: 'Return Rate (r, return ratio)',
+      yLabel: 'Empty Station Fraction (%)',
+      yMinClamp: 0,
+      yFormat: (v) => `${Math.max(0, v).toFixed(0)}%`,
+      regimes: [
+        { min: low, max: rCrit, label: 'Collapse Regime (r < r_crit)', color: '#ef4444' },
+        { min: rCrit, max: high, label: 'Healthy Regime (r >= r_crit)', color: '#22c55e' },
+      ],
+      markers: [
+        { x: rCrit, label: `r_crit = ${rCrit.toFixed(3)}`, color: '#ef4444', dashed: true },
+      ],
+      series: [
+        { name: 'Status Quo (empty %)', data: emptySqData, color: '#ef4444' },
+        { name: 'Targeted Rebalancing (empty %)', data: emptyTrData, color: '#3b82f6' },
+      ],
+    });
+
+    // Chart 2: Policy Net Benefit ($/day) vs Return Rate with shaded winning regimes, r_crit & flip marker
+    renderEvidenceChart(c2, {
+      title: `Policy Net Benefit (${benefitUnits}) vs Return Rate`,
+      xLabel: 'Return Rate (r, return ratio)',
+      yLabel: `Net Benefit (${benefitUnits})`,
+      yFormat: (v) => `$${formatNumber(v)}`,
+      regimes: regimeBands,
+      markers: [
+        { x: rCrit, label: `r_crit = ${rCrit.toFixed(3)}`, color: '#ef4444', dashed: true },
+        ...flipMarkers,
+      ],
+      series: Object.values(policySeriesMap),
+    });
+  } else if (modelId === 'er-surge') {
+    titleEl.textContent = 'Decision Evidence: Three-Regime ER Policy Frontier vs Surge Multiplier';
+    grid.classList.add('single-chart');
+    c2.classList.add('hidden');
+    c2.innerHTML = '';
+
+    const capThreshold = (defaults.numDoctors * defaults.serviceRate) / defaults.baseArrivalRate;
+    renderEvidenceChart(c1, {
+      title: `ER Policy Net Benefit (${benefitUnits}) vs Surge Multiplier`,
+      xLabel: 'Surge Multiplier (x baseline)',
+      yLabel: `Net Benefit (${benefitUnits})`,
+      yFormat: (v) => `$${formatNumber(v)}`,
+      regimes: regimeBands,
+      markers: [
+        { x: capThreshold, label: `Capacity = ${capThreshold.toFixed(2)}x`, color: '#ef4444', dashed: true },
+        ...flipMarkers,
+      ],
+      series: Object.values(policySeriesMap),
+    });
+  } else if (modelId === 'reservoir') {
+    titleEl.textContent = 'Decision Evidence: Reservoir Policy Regimes vs Base Withdrawal';
+    grid.classList.add('single-chart');
+    c2.classList.add('hidden');
+    c2.innerHTML = '';
+
+    const th = result.metrics.thresholds;
+    renderEvidenceChart(c1, {
+      title: `Reservoir Policy Net Benefit (${benefitUnits}) vs Base Withdrawal`,
+      xLabel: 'Base Withdrawal (AF/day)',
+      yLabel: `Net Benefit (${benefitUnits})`,
+      yFormat: (v) => `$${formatNumber(v)}`,
+      regimes: regimeBands,
+      markers: [
+        { x: th.rationingWithdrawal, label: `W_ration = ${th.rationingWithdrawal.toFixed(1)}`, color: '#f59e0b', dashed: true },
+        { x: th.depletionWithdrawal, label: `W_deplete = ${th.depletionWithdrawal.toFixed(1)}`, color: '#ef4444', dashed: true },
+      ],
+      series: Object.values(policySeriesMap),
+    });
+  }
 }
 
 function renderPolicyTable() {
   const result = state.modelResult;
   if (!result) return;
 
+  const meta = MODEL_META[state.currentModel];
+  const benefitUnits = result.units?.benefit || meta.benefitUnits;
+  const costUnits = result.units?.cost || benefitUnits;
+
   const panel = document.getElementById('policy-comparison');
   panel.classList.remove('hidden');
+
+  const benefitHeader = document.getElementById('policy-benefit-header');
+  const costHeader = document.getElementById('policy-cost-header');
+  if (benefitHeader) benefitHeader.textContent = `Net Benefit (${benefitUnits})`;
+  if (costHeader) costHeader.textContent = `Cost (${costUnits})`;
 
   const tbody = document.querySelector('#policy-table tbody');
   tbody.innerHTML = '';
@@ -255,8 +484,8 @@ function renderPolicyTable() {
     tr.innerHTML = `
       <td>${escapeHtml(policy.name)}</td>
       <td>${escapeHtml(policy.description)}</td>
-      <td>$${formatNumber(policy.netBenefit)}</td>
-      <td>$${formatNumber(policy.cost)}</td>
+      <td>${escapeHtml(formatSignedCurrency(policy.netBenefit, benefitUnits))}</td>
+      <td>$${escapeHtml(formatNumber(policy.cost))} ${escapeHtml(costUnits)}</td>
     `;
     tbody.appendChild(tr);
   }
@@ -279,6 +508,7 @@ function renderTrajectoryChart() {
   if (state.currentModel === 'bike-share') {
     const series = [];
     const numStations = result.params.numStations;
+    const stationNames = result.stationNames || [];
     const colors = ['#3b82f6', '#22c55e', '#f59e0b', '#ef4444', '#8b5cf6'];
     for (let i = 0; i < numStations; i++) {
       const data = [];
@@ -286,7 +516,7 @@ function renderTrajectoryChart() {
         data.push({ x: t[k], y: y[k][i] });
       }
       series.push({
-        name: `Station ${i + 1}`,
+        name: stationNames[i] || `Station ${i + 1}`,
         data,
         color: colors[i % colors.length],
       });
@@ -295,7 +525,7 @@ function renderTrajectoryChart() {
       series,
       xLabel: 'Time (hours)',
       yLabel: 'Bikes at station',
-      title: 'Bike-Share Station Levels',
+      title: 'Coupled Heterogeneous Bike-Share Station Levels (Status Quo)',
     });
   } else if (state.currentModel === 'er-surge') {
     const data = [];
@@ -341,7 +571,26 @@ function renderMetrics() {
   const grid = document.getElementById('metrics-grid');
   grid.innerHTML = '';
 
+  const METRIC_LABELS = {
+    netBenefitPerDay: 'Base Net Benefit ($/day)',
+    grossValuePerDay: 'Gross Trip Value ($/day)',
+    lostPenaltyPerDay: 'Lost Trip Penalty ($/day)',
+    rebalancingCostPerDay: 'Rebalancing Cost ($/day)',
+    waitCostPerDay: 'Base Wait Cost ($/day)',
+    netValue: 'Base Net Value ($/year)',
+    analyticalEquilibrium: 'Unforced Analytical Eq. (AF)',
+    seasonalTransientDeviation: '365-Day Seasonal Deviation (AF)',
+    steadyStateEquilibriumError: 'Unforced Steady-State Error (AF)',
+    minStorage: 'Min Storage (AF)',
+    maxStorage: 'Max Storage (AF)',
+    avgStorage: 'Avg Storage (AF)',
+    finalStorage: 'Final Storage (AF)',
+    rCrit: 'Critical Return Rate (r_crit)',
+  };
+  const SKIP_KEYS = new Set(['netSocialValue', 'equilibriumError']);
+
   for (const [key, value] of Object.entries(result.metrics)) {
+    if (SKIP_KEYS.has(key)) continue;
     if (typeof value !== 'number' && typeof value !== 'boolean') continue;
     if (typeof value === 'object') continue;
 
@@ -362,9 +611,10 @@ function renderMetrics() {
       displayValue = formatNumber(value);
     }
 
+    const label = METRIC_LABELS[key] || formatMetricName(key);
     item.innerHTML = `
-      <div class="metric-label">${formatMetricName(key)}</div>
-      <div class="${className}">${displayValue}</div>
+      <div class="metric-label">${escapeHtml(label)}</div>
+      <div class="${className}">${escapeHtml(displayValue)}</div>
     `;
     grid.appendChild(item);
   }
@@ -480,9 +730,11 @@ function runSensitivity() {
   const modelId = state.currentModel;
   const runner = MODEL_RUNNERS[modelId];
   const defaults = MODEL_DEFAULTS[modelId];
+  const meta = MODEL_META[modelId];
 
+  // Rank Tornado and Monte Carlo on the recommended-policy decision metric
+  const metricKey = 'recommendation.netBenefit';
   let paramRanges = {};
-  let metricKey = '';
   let frontierParam1 = '';
   let frontierParam2 = '';
   let frontierRange1 = { min: 0, max: 1 };
@@ -490,24 +742,22 @@ function runSensitivity() {
 
   if (modelId === 'bike-share') {
     paramRanges = {
-      returnRate: { low: 0.5, high: 1.0 },
+      returnRate: { low: 0.3, high: 1.2 },
       baseDepartureRate: { low: 2.0, high: 5.0 },
       lostTripPenalty: { low: 1.0, high: 5.0 },
-      rebalancingCostPerBike: { low: 2.0, high: 8.0 },
+      rebalancingCostPerBike: { low: 1.0, high: 8.0 },
     };
-    metricKey = 'metrics.netBenefitPerDay';
     frontierParam1 = 'returnRate';
     frontierParam2 = 'rebalancingCostPerBike';
-    frontierRange1 = { min: 0.4, max: 1.0 };
-    frontierRange2 = { min: 1.0, max: 10.0 };
+    frontierRange1 = { min: 0.3, max: 1.2 };
+    frontierRange2 = { min: 1.0, max: 8.0 };
   } else if (modelId === 'er-surge') {
     paramRanges = {
-      surgeMultiplier: { low: 1.2, high: 2.5 },
+      surgeMultiplier: { low: 1.0, high: 3.0 },
       baseArrivalRate: { low: 4.0, high: 10.0 },
       numDoctors: { low: 3, high: 6 },
       serviceRate: { low: 1.5, high: 3.0 },
     };
-    metricKey = 'metrics.waitCostPerDay';
     frontierParam1 = 'surgeMultiplier';
     frontierParam2 = 'numDoctors';
     frontierRange1 = { min: 1.0, max: 3.0 };
@@ -519,7 +769,6 @@ function runSensitivity() {
       evapCoeff: { low: 15, high: 45 },
       evapExponent: { low: 1.0, high: 2.0 },
     };
-    metricKey = 'metrics.netValue';
     frontierParam1 = 'baseWithdrawal';
     frontierParam2 = 'baseInflow';
     frontierRange1 = { min: 10, max: 70 };
@@ -541,7 +790,8 @@ function runSensitivity() {
   const monteCarlo = monteCarloAnalysis(runner, defaults, distributions, metricKey, 500, 12345);
 
   const flipThreshold = findFlipThreshold(
-    runner, defaults, frontierParam1, frontierRange1.min, frontierRange1.max
+    runner, defaults, frontierParam1, frontierRange1.min, frontierRange1.max, 1e-6,
+    { steps: 80, units: meta.flipParamUnits }
   );
 
   state.sensitivityResult = {
@@ -563,6 +813,8 @@ function renderSensitivityCharts() {
 
   document.getElementById('sensitivity-results').classList.remove('hidden');
 
+  const benefitUnits = state.modelResult?.units?.benefit || MODEL_META[state.currentModel]?.benefitUnits || '$/day';
+
   // Tornado chart
   if (sens.tornado) {
     const tornadoData = sens.tornado.rankings.map(r => ({
@@ -574,7 +826,7 @@ function renderSensitivityCharts() {
     }));
     renderTornadoChart(document.getElementById('tornado-chart'), {
       data: tornadoData,
-      title: 'Tornado Sensitivity: Parameter Rankings',
+      title: `Tornado Sensitivity: Recommended-Policy Net Benefit (${benefitUnits})`,
     });
   }
 
@@ -608,9 +860,9 @@ function renderSensitivityCharts() {
 
     const stats = [
       { label: 'Flip Probability', value: (sens.monteCarlo.flipProbability * 100).toFixed(1) + '%' },
-      { label: '5th Percentile', value: formatNumber(sens.monteCarlo.percentiles.p5) },
-      { label: '50th Percentile', value: formatNumber(sens.monteCarlo.percentiles.p50) },
-      { label: '95th Percentile', value: formatNumber(sens.monteCarlo.percentiles.p95) },
+      { label: `5th Percentile (${benefitUnits})`, value: '$' + formatNumber(sens.monteCarlo.percentiles.p5) },
+      { label: `50th Percentile (${benefitUnits})`, value: '$' + formatNumber(sens.monteCarlo.percentiles.p50) },
+      { label: `95th Percentile (${benefitUnits})`, value: '$' + formatNumber(sens.monteCarlo.percentiles.p95) },
       { label: 'Samples', value: sens.monteCarlo.nSamples },
       { label: 'Seed', value: sens.monteCarlo.seed },
     ];

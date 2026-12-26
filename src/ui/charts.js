@@ -195,6 +195,247 @@ export function renderLineChart(container, config) {
 }
 
 // ============================================================================
+// HERO EVIDENCE CHART (Threshold + Shaded Regimes + Multi-Series)
+// ============================================================================
+
+/**
+ * Render a publication-grade evidence chart with shaded regime bands,
+ * multi-series curves, and labeled vertical threshold markers.
+ * @param {HTMLElement} container - target element
+ * @param {object} config - {
+ *   series: [{ name, data: [{x, y}], color, dashed? }],
+ *   regimes?: [{ min, max, label, color }],
+ *   markers?: [{ x, label, color, dashed? }],
+ *   xLabel, yLabel, title, yFormat?
+ * }
+ */
+export function renderEvidenceChart(container, config) {
+  const {
+    series,
+    regimes = [],
+    markers = [],
+    xLabel = '',
+    yLabel = '',
+    title = '',
+    yFormat = null,
+  } = config;
+
+  const width = 760;
+  const height = 380;
+  const margin = { top: 48, right: 28, bottom: 72, left: 78 };
+  const innerW = width - margin.left - margin.right;
+  const innerH = height - margin.top - margin.bottom;
+
+  let xMin = Infinity, xMax = -Infinity, yMin = Infinity, yMax = -Infinity;
+  for (const s of series) {
+    for (const d of s.data) {
+      if (d.x < xMin) xMin = d.x;
+      if (d.x > xMax) xMax = d.x;
+      if (d.y < yMin) yMin = d.y;
+      if (d.y > yMax) yMax = d.y;
+    }
+  }
+  if (!isFinite(xMin) || xMin === xMax) { xMin = 0; xMax = 1; }
+  if (!isFinite(yMin) || yMin === yMax) { yMin = 0; yMax = 1; }
+  const yPad = (yMax - yMin) * 0.08;
+  yMin -= yPad;
+  yMax += yPad;
+  if (config.yMinClamp !== undefined) yMin = Math.max(config.yMinClamp, yMin);
+  if (config.yMaxClamp !== undefined) yMax = Math.min(config.yMaxClamp, yMax);
+
+  const xScale = (x) => margin.left + ((x - xMin) / (xMax - xMin)) * innerW;
+  const yScale = (y) => margin.top + innerH - ((y - yMin) / (yMax - yMin)) * innerH;
+
+  const svg = svgEl('svg', {
+    viewBox: `0 0 ${width} ${height}`,
+    preserveAspectRatio: 'xMidYMid meet',
+    role: 'img',
+    'aria-label': title || 'Evidence chart',
+  });
+
+  const gridColor = cssVar('--chart-grid') || '#334155';
+  const axisColor = cssVar('--chart-axis') || '#64748b';
+  const textColor = cssVar('--text-secondary') || '#94a3b8';
+  const primaryText = cssVar('--text-primary') || '#f1f5f9';
+
+  // Shaded regime regions behind grid & lines
+  for (const reg of regimes) {
+    const rx1 = Math.max(margin.left, xScale(Math.max(xMin, reg.min)));
+    const rx2 = Math.min(width - margin.right, xScale(Math.min(xMax, reg.max)));
+    const rw = Math.max(0, rx2 - rx1);
+    if (rw > 0) {
+      svg.appendChild(svgEl('rect', {
+        x: rx1,
+        y: margin.top,
+        width: rw,
+        height: innerH,
+        fill: reg.color || '#3b82f6',
+        opacity: 0.12,
+      }));
+      if (reg.label && rw > 54) {
+        const regLabel = svgEl('text', {
+          x: rx1 + rw / 2,
+          y: margin.top + 16,
+          'text-anchor': 'middle',
+          fill: reg.color || textColor,
+          'font-size': 11,
+          'font-weight': 600,
+          opacity: 0.95,
+        });
+        regLabel.textContent = reg.label;
+        svg.appendChild(regLabel);
+      }
+    }
+  }
+
+  // Horizontal grid lines & Y ticks
+  const numYTicks = 5;
+  for (let i = 0; i <= numYTicks; i++) {
+    const yVal = yMin + ((yMax - yMin) * i) / numYTicks;
+    const yPos = yScale(yVal);
+    svg.appendChild(svgEl('line', {
+      x1: margin.left, y1: yPos, x2: width - margin.right, y2: yPos,
+      stroke: gridColor, 'stroke-width': 1, 'stroke-dasharray': '4,4',
+    }));
+    const label = svgEl('text', {
+      x: margin.left - 10, y: yPos + 4,
+      'text-anchor': 'end', fill: textColor, 'font-size': 11,
+    });
+    label.textContent = yFormat ? yFormat(yVal) : formatAxisLabel(yVal);
+    svg.appendChild(label);
+  }
+
+  // Vertical grid lines & X ticks
+  const numXTicks = 6;
+  for (let i = 0; i <= numXTicks; i++) {
+    const xVal = xMin + ((xMax - xMin) * i) / numXTicks;
+    const xPos = xScale(xVal);
+    svg.appendChild(svgEl('line', {
+      x1: xPos, y1: margin.top, x2: xPos, y2: height - margin.bottom,
+      stroke: gridColor, 'stroke-width': 1, 'stroke-dasharray': '4,4',
+    }));
+    const label = svgEl('text', {
+      x: xPos, y: height - margin.bottom + 18,
+      'text-anchor': 'middle', fill: textColor, 'font-size': 11,
+    });
+    label.textContent = formatAxisLabel(xVal);
+    svg.appendChild(label);
+  }
+
+  // Axes
+  svg.appendChild(svgEl('line', {
+    x1: margin.left, y1: height - margin.bottom,
+    x2: width - margin.right, y2: height - margin.bottom,
+    stroke: axisColor, 'stroke-width': 2,
+  }));
+  svg.appendChild(svgEl('line', {
+    x1: margin.left, y1: margin.top,
+    x2: margin.left, y2: height - margin.bottom,
+    stroke: axisColor, 'stroke-width': 2,
+  }));
+
+  // Vertical threshold markers (e.g. r_crit, policy flip thresholds)
+  markers.forEach((m, idx) => {
+    if (m.x < xMin || m.x > xMax) return;
+    const xPos = xScale(m.x);
+    const color = m.color || '#ef4444';
+    svg.appendChild(svgEl('line', {
+      x1: xPos, y1: margin.top,
+      x2: xPos, y2: height - margin.bottom,
+      stroke: color,
+      'stroke-width': 2,
+      'stroke-dasharray': m.dashed === false ? '' : '6,4',
+    }));
+    if (m.label) {
+      // Stagger vertical label placement slightly if multiple markers sit close
+      const nearRight = xPos > width - margin.right - 120;
+      const anchor = nearRight ? 'end' : 'start';
+      const dx = nearRight ? -6 : 6;
+      const yOffset = margin.top + 32 + (idx % 3) * 16;
+      const mLabel = svgEl('text', {
+        x: xPos + dx,
+        y: yOffset,
+        'text-anchor': anchor,
+        fill: color,
+        'font-size': 11,
+        'font-weight': 700,
+      });
+      mLabel.textContent = m.label;
+      svg.appendChild(mLabel);
+    }
+  });
+
+  // Series polylines
+  const defaultColors = ['#3b82f6', '#22c55e', '#f59e0b', '#ef4444', '#8b5cf6'];
+  series.forEach((s, idx) => {
+    const color = s.color || defaultColors[idx % defaultColors.length];
+    const points = s.data.map(d => `${xScale(d.x)},${yScale(d.y)}`).join(' ');
+    const attrs = {
+      points,
+      fill: 'none',
+      stroke: color,
+      'stroke-width': s.strokeWidth || 2.5,
+      'stroke-linejoin': 'round',
+      'stroke-linecap': 'round',
+    };
+    if (s.dashed) attrs['stroke-dasharray'] = '6,4';
+    svg.appendChild(svgEl('polyline', attrs));
+  });
+
+  // Title
+  if (title) {
+    const t = svgEl('text', {
+      x: width / 2, y: 22,
+      'text-anchor': 'middle', fill: primaryText, 'font-size': 14, 'font-weight': 600,
+    });
+    t.textContent = title;
+    svg.appendChild(t);
+  }
+
+  // Axis titles
+  if (xLabel) {
+    const xl = svgEl('text', {
+      x: margin.left + innerW / 2, y: height - 28,
+      'text-anchor': 'middle', fill: textColor, 'font-size': 12, 'font-weight': 500,
+    });
+    xl.textContent = xLabel;
+    svg.appendChild(xl);
+  }
+  if (yLabel) {
+    const yl = svgEl('text', {
+      x: 18, y: margin.top + innerH / 2,
+      'text-anchor': 'middle', fill: textColor, 'font-size': 12, 'font-weight': 500,
+      transform: `rotate(-90, 18, ${margin.top + innerH / 2})`,
+    });
+    yl.textContent = yLabel;
+    svg.appendChild(yl);
+  }
+
+  // Bottom legend
+  if (series.length > 0) {
+    const legendY = height - 8;
+    let legendX = margin.left;
+    series.forEach((s, idx) => {
+      const color = s.color || defaultColors[idx % defaultColors.length];
+      svg.appendChild(svgEl('rect', {
+        x: legendX, y: legendY - 10, width: 12, height: 12,
+        fill: color, rx: 2,
+      }));
+      const label = svgEl('text', {
+        x: legendX + 16, y: legendY,
+        fill: textColor, 'font-size': 11,
+      });
+      label.textContent = s.name;
+      svg.appendChild(label);
+      legendX += 16 + s.name.length * 6.5 + 18;
+    });
+  }
+
+  container.innerHTML = '';
+  container.appendChild(svg);
+}
+
+// ============================================================================
 // BAR CHART (Tornado)
 // ============================================================================
 
@@ -340,8 +581,11 @@ export function renderHeatmap(container, config) {
     'status-quo': '#64748b',
     'targeted-rebalancing': '#3b82f6',
     'full-fleet-expansion': '#22c55e',
-    'extra-staff': '#3b82f6',
+    'extra-staff': '#22c55e',
+    'divert-non-emergency': '#f59e0b',
     'divert-ambulance': '#f59e0b',
+    'trigger-based-rationing': '#f59e0b',
+    'demand-management-recycling': '#22c55e',
     'rationing': '#f59e0b',
     'conservation': '#22c55e',
     'unknown': '#475569',
@@ -537,8 +781,11 @@ export function renderPercentileBand(container, config) {
     'status-quo': '#64748b',
     'targeted-rebalancing': '#3b82f6',
     'full-fleet-expansion': '#22c55e',
-    'extra-staff': '#3b82f6',
+    'extra-staff': '#22c55e',
+    'divert-non-emergency': '#f59e0b',
     'divert-ambulance': '#f59e0b',
+    'trigger-based-rationing': '#f59e0b',
+    'demand-management-recycling': '#22c55e',
     'rationing': '#f59e0b',
     'conservation': '#22c55e',
   };

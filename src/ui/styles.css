@@ -86,13 +86,6 @@ body {
   letter-spacing: -0.02em;
 }
 
-.tagline {
-  font-size: 0.75rem;
-  color: var(--text-secondary);
-  text-transform: uppercase;
-  letter-spacing: 0.1em;
-}
-
 .header-actions {
   display: flex;
   gap: 0.5rem;
@@ -344,6 +337,39 @@ body {
   border-top: 1px solid var(--border);
   color: var(--text-secondary);
   font-size: 0.9rem;
+}
+
+.decision-value.flip-detail {
+  font-size: 0.95rem;
+  font-weight: 600;
+  line-height: 1.45;
+}
+
+.flip-list {
+  display: flex;
+  flex-direction: column;
+  gap: 0.35rem;
+}
+
+.flip-entry {
+  font-size: 0.9rem;
+  line-height: 1.4;
+}
+
+.flip-margin {
+  color: var(--text-secondary);
+  font-weight: 500;
+  font-size: 0.82rem;
+}
+
+.evidence-grid {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(420px, 1fr));
+  gap: 1.25rem;
+}
+
+.evidence-grid.single-chart {
+  grid-template-columns: 1fr;
 }
 
 /* Tables */

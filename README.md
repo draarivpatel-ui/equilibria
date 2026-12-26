@@ -8,9 +8,9 @@ Equilibria is a flagship mathematical modeling web application that embodies the
 
 Three contrasting real-world dynamical systems are implemented:
 
-1. **Urban Bike-Share Rebalancing & Station Collapse Prevention**: Multi-station nonlinear coupled ODE with smooth physical availability factors, explicit rebalancing transfers, and exact critical return-rate threshold derived from the ODE balance.
-2. **Hospital ER Triage Queue Under Surge**: M/M/c Erlang-C steady-state validation (baseline rho < 1) with transient fluid ODE surge trajectory (lambda_surge > capacity) and real re-simulated policy comparison.
-3. **Watershed Reservoir Drought Tipping Point**: Nonlinear storage-area evaporation ODE with smooth zero-floor protection, exact analytical equilibrium, and critical depletion/rationing thresholds.
+1. **Urban Bike-Share Rebalancing & Station Collapse Prevention**: Coupled heterogeneous 5-station nonlinear ODE with an origin-destination rider transfer matrix, smooth physical availability factors, explicit rebalancing transfers, and an exact coupled critical return-rate threshold (`r_crit = 0.8211`) with non-vacuous policy flips across `returnRate` in `[0.3, 1.2]` (`$/day`).
+2. **Hospital ER Triage Queue Under Surge**: M/M/c Erlang-C steady-state validation (baseline `rho = 0.75 < 1`) with transient fluid ODE surge trajectory (`lambda_surge = 9.6/hr > capacity = 8.0/hr`) and three-regime re-simulated policy comparison (`Status Quo -> Divert Non-Emergency -> Hire Extra Staff` on a unified `-(waitCost + policyCost)` `$/day` basis).
+3. **Watershed Reservoir Drought Tipping Point**: Nonlinear storage-area evaporation ODE with smooth zero-floor protection, exact unforced analytical equilibrium (`seasonalAmplitude = 0`, 5000-day steady state), separate 365-day seasonal transient deviation reporting, and critical depletion/rationing thresholds (`$/year`).
 
 ## Features
 
@@ -18,25 +18,27 @@ Three contrasting real-world dynamical systems are implemented:
 
 - **ode.js**: Classical 4th-order Runge-Kutta (RK4) with adaptive step-halving and Richardson error estimation. Verified convergence order O(h^4).
 - **models.js**: Three complete dynamical systems with analytical validation, policy comparison, and conservation invariant checks.
-- **sensitivity.js**: One-at-a-time Tornado sensitivity, 2D decision-flip frontier maps, Latin Hypercube seeded Monte Carlo (Mulberry32 PRNG, zero unseeded Math.random), and a full analytical validation suite.
+- **sensitivity.js**: One-at-a-time Tornado sensitivity (ranked on recommended-policy net benefit), multi-transition scan-plus-bisection `findFlipThreshold`, 2D decision-flip frontier maps, Latin Hypercube seeded Monte Carlo with Acklam inverse-normal CDF (Mulberry32 PRNG, zero unseeded Math.random), and a full analytical validation suite.
 - **export.js**: CSV export with spreadsheet formula-injection escaping, JSON reproducible state with FNV-1a verification digest, and auto-generated Markdown Decision Evidence Brief.
 
 ### Validation & Sensitivity
 
 - Live analytical-vs-numerical error display (target < 1e-8)
 - RK4 step-halving convergence order verification (~4.00)
-- Tornado chart ranking parameters by swing on decision metric
+- Hero Decision Evidence charts with shaded regime bands and vertical threshold markers (`r_crit` and exact flip thresholds)
+- Tornado chart ranking parameters by swing on recommended-policy net benefit
 - 2D decision-flip frontier heatmap showing exact policy boundary curves
-- Monte Carlo recommendation stability with 5th/50th/95th percentile bands
-- Conservation invariant residuals (mass balance, energy drift)
+- Monte Carlo recommendation stability with LHS stratified sampling (including clamped Acklam inverse-normal CDF), 5th/50th/95th percentile bands, and flip probability
+- Conservation invariant residuals (mass balance ~1.02e-12, <= 2e-12; energy drift ~2.07e-14)
 
 ### User Interface
 
 - Crisp, high-contrast scientific UI with light/dark toggle
+- Explicit monetary units everywhere (`$/day` for Bike-Share and ER Surge, `$/year` for Reservoir)
 - Zero external URLs, zero CDNs, zero external fonts
 - Responsive SVG charts with viewBox (no canvas, no Retina bugs)
 - Interactive 5-step Guided Demo dock
-- Offline-first with service worker (equilibria-v1, prefix-scoped cleanup)
+- Offline-first with service worker (equilibria-v2, prefix-scoped cleanup)
 
 ## Quick Start
 
@@ -142,9 +144,9 @@ W_depletion = I_mean                                            (storage collaps
 W_rationing = I_mean - e0 * (S_ration/S_max)^alpha             (equilibrium below rationing threshold)
 ```
 
-The RK4 long-time numerical state matches the analytical equilibrium to < 1e-4. Mass balance is verified to < 1e-6 using an RK4 augmented state variable.
+Under unforced steady-state conditions (`seasonalAmplitude = 0`, 5000-day horizon, `dt = 0.5`), RK4 matches the analytical equilibrium (`480.75 AF`) to `< 1e-4` (measured `~3.33e-6 AF`). Under the default 365-day seasonal run (`seasonalAmplitude = 0.3`), the UI separately reports the 365-day seasonal transient deviation (`~302.69 AF`) alongside the unforced steady-state validation residual. Mass balance is verified to `~1.02e-12` (`<= 2e-12`) using an RK4 augmented state variable.
 
-### Bike-Share Critical Return Rate
+### Bike-Share Coupled Network & Critical Return Rate
 
 Smooth physical availability factors:
 
@@ -153,22 +155,22 @@ availOut(B) = B / (B + kEmpty)              (fulfilled departures scale to 0 as 
 availIn(B)  = (C - B) / ((C - B) + kFull)   (fulfilled returns scale to 0 as B -> C)
 ```
 
-ODE per station:
+Coupled heterogeneous 5-station ODE (`W[i][j]` row-stochastic origin-destination matrix, heterogeneous demand weights `d_i = baseDepartureRate * w_i`, coupling fraction `c = 0.5`):
 
 ```
-dB/dt = a * availIn(B) - d * availOut(B) + u_rebal
-d = baseDepartureRate          (outbound rider demand)
-a = baseDepartureRate * returnRate  (inbound returns)
-u_rebal = rebalanceRate * max(0, targetLevel*C - B)  (truck rebalancing)
+dep_i(B) = d_i * availOut(B_i)
+a_j(B)   = returnRate * sum_i [ c * dep_i(B) + (1 - c) * d_i ] * W[i][j]
+dB_j/dt  = a_j(B) * availIn(B_j) - dep_j(B) + u_rebal_j
+u_rebal_j = rebalanceRate * max(0, targetLevel * C - B_j)
 ```
 
-Critical return rate derived from the same ODE balance at service threshold B_min:
+Network-aggregate critical return rate derived from summing `dB_j/dt = 0` over all stations at service threshold `B_min` (using `sum_j W[i][j] = 1`):
 
 ```
-r_crit = availOut(B_min) / availIn(B_min)
+r_crit = availOut(B_min) / (availIn(B_min) * (c * availOut(B_min) + (1 - c)))
 ```
 
-When returnRate < r_crit, steady-state bikes collapse below B_min and empty-station stockouts spike. All economics (completedTripsPerDay, lostTripsPerDay, netBenefitPerDay) are integrated from the actual 24-hour trajectory. All three policies are real re-simulations with zero hardcoded multipliers.
+At defaults (`r_crit = 0.8211`), when `returnRate < r_crit`, network-wide steady-state bikes collapse below `B_min` and empty-station stockouts spike sharply. Sweeping `returnRate` across `[0.3, 1.2]` produces a sharp, economically meaningful policy flip at `returnRate = 0.8614` (`Targeted Rebalancing -> Status Quo`), while `Full Fleet Expansion` wins in low-return, high-truck-cost regions of the 2D frontier. All economics (`completedTripsPerDay`, `lostTripsPerDay`, `netBenefitPerDay` in `$/day`) are integrated from the actual 24-hour trajectory, and all three policies are real re-simulations with zero hardcoded multipliers.
 
 ## Testing
 
@@ -188,12 +190,14 @@ Runs 150+ tests via `node --test` covering:
 - Bike-share departure non-zero and r_crit drain regression tests
 - ER surge peakQueue > 0 and avgWaitMinutes > 0 regression tests
 - Reservoir minStorage >= 0 under extreme drought regression tests
-- RK4 vs analytical equilibrium match (< 1e-4)
-- Mass balance residual < 1e-4 (RK4 augmented state)
+- RK4 vs analytical equilibrium match under unforced steady state (`seasonalAmplitude = 0`, 5000 days: `< 1e-4`, measured `~3.33e-6 AF`)
+- Mass balance residual `~1.02e-12` (`<= 2e-12`, RK4 augmented state)
+- Inter-station coupling perturbation test and heterogeneous 5-station trajectories
+- Multi-regime scan-plus-bisection `findFlipThreshold` (3-regime ER transitions and non-vacuous bike-share flip)
 - Real re-simulated policy verification (zero hardcoded multipliers)
-- Tornado sensitivity rankings
+- Tornado sensitivity rankings on recommended-policy net benefit
 - 2D decision-flip frontier boundaries
-- Monte Carlo determinism (seeded PRNG)
+- Monte Carlo determinism and clamped Acklam inverse-normal CDF LHS stability
 - CSV formula-injection escaping
 - JSON digest verification
 - Markdown brief generation

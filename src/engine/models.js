@@ -11,53 +11,147 @@ import { integrateRK4, integrateAdaptive, rk4Step } from './ode.js';
 // ============================================================================
 
 /**
- * Bike-share station model: multi-station nonlinear coupled ODE.
+ * Bike-share station model: multi-station nonlinear coupled heterogeneous ODE.
  *
  * State per station i: B_i(t) = bikes at station i, in [0, C]
  *
- * dB_i/dt = fulfilledReturns_i - fulfilledDepartures_i + rebalancing_i
- *
- * Outbound rider demand rate:  d = baseDepartureRate (bikes/hr/station)
- * Inbound return rate:         a = baseDepartureRate * returnRate
- *   (returnRate = 1.0 means average returns match departures;
- *    returnRate < 1.0 means net return deficit drains the station)
+ * Heterogeneous station outbound demand rate:
+ *   d_i = baseDepartureRate * demandWeights[i]   (mean(demandWeights) = 1.0)
  *
  * Smooth physical availability factors:
  *   availOut(B) = B / (B + kEmpty)           (0 when B <= 0)
  *   availIn(B)  = (C - B) / ((C - B) + kFull) (0 when B >= C)
  *
- * Fulfilled departures = d * availOut(B)  (scale to 0 as B -> 0)
- * Fulfilled returns    = a * availIn(B)   (scale to 0 as B -> C)
+ * Fulfilled departures from station i:
+ *   dep_i(B) = d_i * availOut(B_i, kEmpty)
  *
- * Rebalancing transfer (trucks restoring bikes when B < targetLevel * C):
- *   u_rebal = rebalanceRate * max(0, targetLevel * C - B)
+ * Coupled origin-destination inbound return demand at station j:
+ *   W[i][j] = fraction of riders departing station i heading to station j
+ *             (row-stochastic: sum_j W[i][j] = 1)
+ *   inflowDemand_j(B) = returnRate * sum_i [
+ *     couplingStrength * dep_i(B) + (1 - couplingStrength) * d_i
+ *   ] * W[i][j]
+ *   fulfilledReturns_j(B) = inflowDemand_j(B) * availIn(B_j, C, kFull)
  *
- * Critical return rate r_crit (no rebalancing): derived from the same ODE
- * balance at the service threshold B_min. When returnRate < r_crit, the
- * steady-state bike level collapses below B_min and empty-station stockouts
- * spike. r_crit = availOut(B_min) / availIn(B_min).
+ * Rebalancing transfer (trucks restoring bikes when B_j < targetLevel * C):
+ *   u_rebal_j = rebalanceRate * max(0, targetLevel * C - B_j)
+ *
+ * ODE:
+ *   dB_j/dt = fulfilledReturns_j(B) - dep_j(B) + u_rebal_j
+ *
+ * Network-aggregate critical return rate r_crit (no rebalancing): derived from
+ * summing dB_j/dt = 0 over all stations at the service threshold B_min (using
+ * sum_j W[i][j] = 1):
+ *   r_crit = availOut(B_min) /
+ *     (availIn(B_min) * (couplingStrength * availOut(B_min) + (1 - couplingStrength)))
  */
+
+export const BIKE_SHARE_STATION_NAMES_5 = [
+  'Downtown Hub',
+  'Transit Center',
+  'University',
+  'Waterfront',
+  'Residential',
+];
+
+export const BIKE_SHARE_DEMAND_WEIGHTS_5 = [1.35, 1.15, 1.0, 0.85, 0.65];
+
+// Row-stochastic origin-destination flow matrix W[origin][destination]
+export const BIKE_SHARE_TRANSFER_MATRIX_5 = [
+  [0.24, 0.28, 0.22, 0.15, 0.11],
+  [0.28, 0.20, 0.23, 0.16, 0.13],
+  [0.26, 0.23, 0.20, 0.18, 0.13],
+  [0.24, 0.21, 0.20, 0.20, 0.15],
+  [0.25, 0.21, 0.18, 0.18, 0.18],
+];
 
 export const BIKE_SHARE_DEFAULTS = {
   numStations: 5,
   capacityPerStation: 20,
-  baseDepartureRate: 3.0,      // potential departures/hour/station (rider demand)
+  baseDepartureRate: 3.0,      // mean potential departures/hour/station
   returnRate: 0.85,             // fraction of departures that return as arrivals
+  couplingStrength: 0.5,        // fraction of arrivals coupled directly to active inter-station departures
   rebalanceRate: 0,             // bikes/hr/station restored by rebalancing (0 = status quo)
-  targetedRebalanceRate: 2.0,   // rebalance rate used by Targeted Rebalancing policy
-  targetLevel: 0.5,             // target fraction of capacity for rebalancing trucks
+  targetedRebalanceRate: 1.5,   // rebalance rate used by Targeted Rebalancing policy
+  targetLevel: 0.35,            // target fraction of capacity for rebalancing trucks
   kEmpty: 0.5,                  // smooth availability constant near empty
   kFull: 0.5,                   // smooth availability constant near full
   serviceThreshold: 1.0,        // B_min: bikes below this count as "empty station"
-  tripValue: 3.5,               // $ value per completed trip
-  lostTripPenalty: 2.0,         // $ penalty per lost trip (stockout or full-dock block)
-  rebalancingCostPerBike: 4.5,  // $ per bike moved by truck
-  truckFixedCost: 25.0,         // $ fixed cost per truck dispatch day
-  expansionDailyCost: 200.0,    // $ per day amortized fleet expansion cost
+  tripValue: 4.5,               // $ value per completed trip
+  lostTripPenalty: 3.5,         // $ penalty per lost trip (stockout or full-dock block)
+  rebalancingCostPerBike: 2.0,  // $ per bike moved by truck
+  truckFixedCost: 65.0,         // $ fixed cost per truck dispatch day
+  expansionDailyCost: 110.0,    // $ per day amortized fleet expansion cost
   expansionFactor: 1.5,         // capacity multiplier for Full Fleet Expansion
   simHours: 24,
   dt: 0.05,
 };
+
+/**
+ * Build deterministic heterogeneous station demand weights and row-stochastic
+ * origin-destination transfer matrix for any station count n.
+ */
+export function getBikeShareNetwork(params = {}) {
+  const p = { ...BIKE_SHARE_DEFAULTS, ...params };
+  const n = p.numStations;
+
+  let demandWeights;
+  if (Array.isArray(p.demandWeights) && p.demandWeights.length === n) {
+    demandWeights = p.demandWeights.slice();
+  } else if (n === 1) {
+    demandWeights = [1.0];
+  } else if (n === 5) {
+    demandWeights = BIKE_SHARE_DEMAND_WEIGHTS_5.slice();
+  } else {
+    demandWeights = [];
+    for (let i = 0; i < n; i++) {
+      // Linearly spaced from 1.35 down to 0.65 (exact mean = 1.0)
+      demandWeights.push(1.35 - (0.7 * i) / (n - 1));
+    }
+  }
+
+  let transferMatrix;
+  if (Array.isArray(p.transferMatrix) && p.transferMatrix.length === n) {
+    transferMatrix = p.transferMatrix.map(row => row.slice());
+  } else if (n === 1) {
+    transferMatrix = [[1.0]];
+  } else if (n === 5) {
+    transferMatrix = BIKE_SHARE_TRANSFER_MATRIX_5.map(row => row.slice());
+  } else {
+    // Deterministic row-stochastic matrix weighted toward demand hubs with
+    // strong off-diagonal neighbor coupling
+    transferMatrix = [];
+    for (let i = 0; i < n; i++) {
+      const row = new Array(n);
+      let rowSum = 0;
+      for (let j = 0; j < n; j++) {
+        const dist = Math.min(Math.abs(i - j), n - Math.abs(i - j));
+        const proximity = dist === 0 ? 0.9 : 1.0 / (0.6 + dist);
+        const w = demandWeights[j] * proximity;
+        row[j] = w;
+        rowSum += w;
+      }
+      for (let j = 0; j < n; j++) row[j] /= rowSum;
+      transferMatrix.push(row);
+    }
+  }
+
+  const stationNames = n === 5
+    ? BIKE_SHARE_STATION_NAMES_5.slice()
+    : Array.from({ length: n }, (_, i) => `Station ${i + 1}`);
+
+  // Compute per-station inflow-to-outflow ratio phi_j = (sum_i d_i * W[i][j]) / d_j
+  const inflowRatios = new Array(n);
+  for (let j = 0; j < n; j++) {
+    let inflowWeight = 0;
+    for (let i = 0; i < n; i++) {
+      inflowWeight += demandWeights[i] * transferMatrix[i][j];
+    }
+    inflowRatios[j] = demandWeights[j] > 0 ? inflowWeight / demandWeights[j] : 1.0;
+  }
+
+  return { demandWeights, transferMatrix, stationNames, inflowRatios };
+}
 
 /**
  * Smooth outbound availability: fraction of departure demand fulfilled.
@@ -79,40 +173,57 @@ export function availIn(B, C, kFull) {
 }
 
 /**
- * Critical return rate r_crit without rebalancing.
- * Derived from the exact ODE balance at the service threshold B_min:
- *   d * r_crit * availIn(B_min) = d * availOut(B_min)
- *   r_crit = availOut(B_min) / availIn(B_min)
- * When returnRate < r_crit, steady-state bikes collapse below B_min.
+ * Network-aggregate critical return rate r_crit without rebalancing.
+ * Derived from the exact coupled network ODE balance summed over all stations
+ * at the service threshold B_min (using row-stochasticity sum_j W[i][j] = 1):
+ *   r_crit * [couplingStrength * availOut(B_min) + (1 - couplingStrength)] * availIn(B_min)
+ *     = availOut(B_min)
+ * When returnRate < r_crit, network-average steady-state bikes collapse below B_min.
  */
-export function bikeShareCriticalReturnRate(params) {
+export function bikeShareCriticalReturnRate(params = {}) {
   const p = { ...BIKE_SHARE_DEFAULTS, ...params };
   const Bmin = p.serviceThreshold;
   const C = p.capacityPerStation;
   const aOut = availOut(Bmin, p.kEmpty);
   const aIn = availIn(Bmin, C, p.kFull);
   if (aIn <= 0) return 1.0;
-  return aOut / aIn;
+  const c = Math.max(0, Math.min(1, p.couplingStrength ?? 0));
+  const couplingFactor = c * aOut + (1 - c);
+  if (couplingFactor <= 0) return 1.0;
+  return aOut / (aIn * couplingFactor);
 }
 
 /**
- * Bike-share ODE derivative function.
- * State: [B_0, B_1, ..., B_{n-1}] where B_i = bikes at station i
+ * Bike-share coupled heterogeneous ODE derivative function.
+ * State: [B_0, B_1, ..., B_{n-1}] where B_i = bikes at station i.
  */
-export function bikeShareDerivative(t, y, params) {
+export function bikeShareDerivative(t, y, params = {}) {
   const p = { ...BIKE_SHARE_DEFAULTS, ...params };
   const n = p.numStations;
   const C = p.capacityPerStation;
-  const d = p.baseDepartureRate;
-  const a = p.baseDepartureRate * p.returnRate;
-  const dydt = new Array(n);
+  const c = Math.max(0, Math.min(1, p.couplingStrength ?? 0));
+  const { demandWeights, transferMatrix } = getBikeShareNetwork(p);
 
+  const dArr = new Array(n);
+  const dep = new Array(n);
   for (let i = 0; i < n; i++) {
-    const rawB = y[i];
+    const B = Math.max(0, Math.min(C, y[i]));
+    dArr[i] = p.baseDepartureRate * demandWeights[i];
+    dep[i] = dArr[i] * availOut(B, p.kEmpty);
+  }
+
+  const dydt = new Array(n);
+  for (let j = 0; j < n; j++) {
+    const rawB = y[j];
     const B = Math.max(0, Math.min(C, rawB));
 
-    const fulfilledDepartures = d * availOut(B, p.kEmpty);
-    const fulfilledReturns = a * availIn(B, C, p.kFull);
+    // Coupled inter-station rider flow + in-transit ambient return pool
+    let sourceFlow = 0;
+    for (let i = 0; i < n; i++) {
+      sourceFlow += (c * dep[i] + (1 - c) * dArr[i]) * transferMatrix[i][j];
+    }
+    const inboundDemand = p.returnRate * sourceFlow;
+    const fulfilledReturns = inboundDemand * availIn(B, C, p.kFull);
 
     // Explicit physical rebalancing: trucks restore bikes when B < target
     let uRebal = 0;
@@ -121,13 +232,13 @@ export function bikeShareDerivative(t, y, params) {
       uRebal = p.rebalanceRate * Math.max(0, targetBikes - B);
     }
 
-    let net = fulfilledReturns - fulfilledDepartures + uRebal;
+    let net = fulfilledReturns - dep[j] + uRebal;
 
     // Hard boundary clamping: prevent state leaving [0, C]
     if (rawB <= 0 && net < 0) net = 0;
     if (rawB >= C && net > 0) net = 0;
 
-    dydt[i] = net;
+    dydt[j] = net;
   }
 
   return dydt;
@@ -138,22 +249,23 @@ export function bikeShareDerivative(t, y, params) {
  * All economics are computed from the integrated 24-hour trajectory.
  */
 export function runBikeShareSimulation(params = {}) {
-  const { _skipPolicies, ...userParams } = params;
+  const { _skipPolicies, _skipSteadyStateCheck, ...userParams } = params;
   const p = { ...BIKE_SHARE_DEFAULTS, ...userParams };
   const n = p.numStations;
   const C = p.capacityPerStation;
+  const c = Math.max(0, Math.min(1, p.couplingStrength ?? 0));
+  const { demandWeights, transferMatrix, stationNames, inflowRatios } = getBikeShareNetwork(p);
 
-  // Initial state: half-full stations
+  // Initial state: half-full stations (or user-specified initialBikes)
   const initialBikes = p.initialBikes ?? C / 2;
-  const y0 = new Array(n).fill(initialBikes);
+  const y0 = Array.isArray(initialBikes) ? initialBikes.slice(0, n) : new Array(n).fill(initialBikes);
 
   const f = (t, y) => bikeShareDerivative(t, y, p);
   const result = integrateRK4(f, y0, 0, p.simHours, p.dt);
 
-  // Integrate economics from the actual trajectory
+  // Integrate economics from the actual coupled heterogeneous trajectory
   const T = result.t.length;
-  const d = p.baseDepartureRate;
-  const a = p.baseDepartureRate * p.returnRate;
+  const dArr = demandWeights.map(w => p.baseDepartureRate * w);
 
   let totalCompletedTrips = 0;   // integrated fulfilled departures
   let totalLostFromEmpty = 0;    // integrated unfulfilled departures (stockouts)
@@ -167,19 +279,28 @@ export function runBikeShareSimulation(params = {}) {
     const tk = result.t[k];
     const dtK = k < T - 1 ? result.t[k + 1] - tk : p.dt;
 
+    const dep = new Array(n);
     for (let i = 0; i < n; i++) {
       const B = Math.max(0, Math.min(C, result.y[k][i]));
+      dep[i] = dArr[i] * availOut(B, p.kEmpty);
+    }
+
+    for (let j = 0; j < n; j++) {
+      const B = Math.max(0, Math.min(C, result.y[k][j]));
       totalBikes += B;
 
       const aOut = availOut(B, p.kEmpty);
       const aIn = availIn(B, C, p.kFull);
 
-      const fulfilledDep = d * aOut;
-      const fulfilledRet = a * aIn;
+      let sourceFlow = 0;
+      for (let i = 0; i < n; i++) {
+        sourceFlow += (c * dep[i] + (1 - c) * dArr[i]) * transferMatrix[i][j];
+      }
+      const inboundDemand = p.returnRate * sourceFlow;
 
-      totalCompletedTrips += fulfilledDep * dtK;
-      totalLostFromEmpty += d * (1 - aOut) * dtK;
-      totalLostFromFull += a * (1 - aIn) * dtK;
+      totalCompletedTrips += dep[j] * dtK;
+      totalLostFromEmpty += dArr[j] * (1 - aOut) * dtK;
+      totalLostFromFull += inboundDemand * (1 - aIn) * dtK;
 
       if (B < p.serviceThreshold) totalStockoutHours += dtK;
       if (B >= C - 1e-9) totalFullHours += dtK;
@@ -203,12 +324,12 @@ export function runBikeShareSimulation(params = {}) {
     ? totalBikesMoved * p.rebalancingCostPerBike + p.truckFixedCost
     : 0;
 
-  // Net benefit: real economic value from the simulated trajectory
+  // Net benefit: real economic value from the simulated trajectory ($/day)
   const grossValue = completedTripsPerDay * p.tripValue;
   const lostPenalty = lostTripsPerDay * p.lostTripPenalty;
   const netBenefitPerDay = grossValue - lostPenalty - rebalancingCostPerDay;
 
-  // Critical return rate from the same ODE balance
+  // Critical return rate from the same coupled network ODE balance
   const rCrit = bikeShareCriticalReturnRate(p);
   const isBelowCritical = p.returnRate < rCrit;
 
@@ -222,6 +343,9 @@ export function runBikeShareSimulation(params = {}) {
 
   return {
     model: 'bike-share',
+    units: { benefit: '$/day', cost: '$/day', time: 'hours' },
+    stationNames,
+    network: { demandWeights, transferMatrix, inflowRatios },
     params: p,
     trajectory: result,
     metrics: {
@@ -267,21 +391,18 @@ export function computeBikeSharePolicies(params) {
     rebalanceRate: p.targetedRebalanceRate,
     _skipPolicies: true,
   });
-  // Cost is already included in targeted.metrics.netBenefitPerDay via
-  // rebalancingCostPerDay computed from actual bikes moved.
 
   // Policy C: Full Fleet Expansion (50% more capacity and initial bikes,
-  // half the targeted rebalancing rate, amortized daily expansion cost)
+  // 25% of targeted truck rebalancing rate, amortized daily expansion cost)
   const expandedCapacity = Math.round(p.capacityPerStation * p.expansionFactor);
   const expandedInitial = Math.round((p.initialBikes ?? p.capacityPerStation / 2) * p.expansionFactor);
   const expanded = runBikeShareSimulation({
     ...p,
     capacityPerStation: expandedCapacity,
     initialBikes: expandedInitial,
-    rebalanceRate: p.targetedRebalanceRate * 0.5,
+    rebalanceRate: p.targetedRebalanceRate * 0.25,
     _skipPolicies: true,
   });
-  // Subtract amortized daily expansion cost
   const expandedNetBenefit = expanded.metrics.netBenefitPerDay - p.expansionDailyCost;
 
   return [
@@ -291,6 +412,7 @@ export function computeBikeSharePolicies(params) {
       description: 'No intervention. Accept current stockout and full-station rates.',
       netBenefit: statusQuo.metrics.netBenefitPerDay,
       cost: 0,
+      units: '$/day',
       metrics: statusQuo.metrics,
     },
     {
@@ -299,26 +421,29 @@ export function computeBikeSharePolicies(params) {
       description: 'Dispatch trucks to move bikes toward target levels when stations run low.',
       netBenefit: targeted.metrics.netBenefitPerDay,
       cost: targeted.metrics.rebalancingCostPerDay,
+      units: '$/day',
       metrics: targeted.metrics,
     },
     {
       id: 'full-fleet-expansion',
       name: 'Full Fleet Expansion',
-      description: `Add ${Math.round((p.expansionFactor - 1) * 100)}% more bikes and docks system-wide.`,
+      description: `Add ${Math.round((p.expansionFactor - 1) * 100)}% more bikes and docks system-wide with light rebalancing.`,
       netBenefit: expandedNetBenefit,
       cost: p.expansionDailyCost + expanded.metrics.rebalancingCostPerDay,
+      units: '$/day',
       metrics: { ...expanded.metrics, netBenefitPerDay: expandedNetBenefit },
     },
   ];
 }
 
 /**
- * Select the best policy by net benefit.
+ * Select the best policy by net benefit (with tiny tie tolerance favoring
+ * lower-index baseline policy on exact numerical ties).
  */
 export function selectBestPolicy(policies) {
   let best = policies[0];
   for (const p of policies) {
-    if (p.netBenefit > best.netBenefit) best = p;
+    if (p.netBenefit > best.netBenefit + 1e-9) best = p;
   }
   return best;
 }
@@ -439,7 +564,7 @@ export function erDerivative(t, y, params) {
  * Run ER surge simulation. All metrics from the integrated fluid ODE.
  */
 export function runERSimulation(params = {}) {
-  const { _skipPolicies, ...userParams } = params;
+  const { _skipPolicies, _skipSteadyStateCheck, ...userParams } = params;
   const p = { ...ER_DEFAULTS, ...userParams };
 
   const y0 = [p.numDoctors * 0.5];
@@ -489,6 +614,7 @@ export function runERSimulation(params = {}) {
 
   return {
     model: 'er-surge',
+    units: { benefit: '$/day', cost: '$/day', time: 'hours' },
     params: p,
     trajectory: result,
     metrics: {
@@ -552,6 +678,7 @@ export function computeERPolicies(params) {
       description: 'Maintain current staffing levels.',
       netBenefit: -sqWaitCost,
       cost: 0,
+      units: '$/day',
       metrics: statusQuo.metrics,
     },
     {
@@ -560,6 +687,7 @@ export function computeERPolicies(params) {
       description: `Add ${p.extraDoctors} doctors during the ${surgeHours}-hour surge window.`,
       netBenefit: extraStaffNetBenefit,
       cost: extraStaffCost,
+      units: '$/day',
       metrics: extraStaff.metrics,
     },
     {
@@ -568,6 +696,7 @@ export function computeERPolicies(params) {
       description: `Redirect ${Math.round(p.diversionFraction * 100)}% of surge arrivals to urgent care.`,
       netBenefit: divertNetBenefit,
       cost: p.diversionCostPerDay,
+      units: '$/day',
       metrics: divert.metrics,
     },
   ];
@@ -754,13 +883,47 @@ export function reservoirEquilibria(params) {
 }
 
 /**
+ * Compute the unforced (seasonalAmplitude = 0, no policy overrides) long-horizon
+ * steady-state numerical vs analytical equilibrium residual for the reservoir ODE.
+ * Uses the exact same RK4 + clamping step without allocating trajectory arrays.
+ */
+export function computeReservoirSteadyStateError(params = {}) {
+  const p = {
+    ...RESERVOIR_DEFAULTS,
+    ...params,
+    seasonalAmplitude: 0,
+    rationingEnabled: false,
+    recyclingEnabled: false,
+  };
+  const analyticalEq = reservoirAnalyticalEquilibrium(p);
+  const simDays = Math.max(5000, p.simDays || 5000);
+  const h = 0.5;
+  const nSteps = Math.ceil(simDays / h);
+  let S = p.maxStorage * 0.7;
+  let tCur = 0;
+
+  for (let i = 0; i < nSteps; i++) {
+    const hStep = Math.min(h, simDays - tCur);
+    if (hStep <= 0) break;
+    const k1 = reservoirDerivative(tCur, [S], p)[0];
+    const k2 = reservoirDerivative(tCur + 0.5 * hStep, [S + 0.5 * hStep * k1], p)[0];
+    const k3 = reservoirDerivative(tCur + 0.5 * hStep, [S + 0.5 * hStep * k2], p)[0];
+    const k4 = reservoirDerivative(tCur + hStep, [S + hStep * k3], p)[0];
+    S = Math.max(0, Math.min(p.maxStorage, S + (hStep / 6) * (k1 + 2 * k2 + 2 * k3 + k4)));
+    tCur += hStep;
+  }
+
+  return Math.abs(S - analyticalEq);
+}
+
+/**
  * Run reservoir simulation with RK4 and post-step clamping.
  * Storage NEVER goes negative: S = max(0, S) after every step.
  * Also tracks cumulative mass flux using RK4 augmented state for
  * O(h^4) mass balance verification.
  */
 export function runReservoirSimulation(params = {}) {
-  const { _skipPolicies, ...userParams } = params;
+  const { _skipPolicies, _skipSteadyStateCheck, ...userParams } = params;
   const p = { ...RESERVOIR_DEFAULTS, ...userParams };
 
   const y0 = [p.maxStorage * 0.7];
@@ -841,11 +1004,19 @@ export function runReservoirSimulation(params = {}) {
   const finalStorage = Math.max(0, result.y[T - 1][0]);
   minStorage = Math.max(0, minStorage); // guarantee non-negative
 
-  // Analytical validation
+  // Analytical validation: clearly distinguish 365-day seasonally-forced transient
+  // deviation from the unforced (seasonalAmplitude = 0) steady-state validation residual
   const thresholds = reservoirCriticalThresholds(p);
   const analyticalEq = reservoirAnalyticalEquilibrium(p);
+  const seasonalTransientDeviation = Math.abs(finalStorage - analyticalEq);
+  let steadyStateEquilibriumError = null;
+  if (p.seasonalAmplitude === 0 && !p.rationingEnabled && !p.recyclingEnabled) {
+    steadyStateEquilibriumError = seasonalTransientDeviation;
+  } else if (!_skipPolicies && !_skipSteadyStateCheck) {
+    steadyStateEquilibriumError = computeReservoirSteadyStateError(p);
+  }
 
-  // Economic analysis from actual simulated withdrawal
+  // Economic analysis from actual simulated withdrawal ($/year for 365-day horizon)
   const municipalShare = 0.6;
   const agriculturalShare = 0.4;
   const municipalSupply = totalWithdrawal * municipalShare;
@@ -866,6 +1037,7 @@ export function runReservoirSimulation(params = {}) {
 
   return {
     model: 'reservoir',
+    units: { benefit: '$/year', cost: '$/year', time: 'days' },
     params: p,
     trajectory: result,
     metrics: {
@@ -878,7 +1050,9 @@ export function runReservoirSimulation(params = {}) {
       totalShortage,
       netValue,
       analyticalEquilibrium: analyticalEq,
-      equilibriumError: Math.abs(finalStorage - analyticalEq),
+      seasonalTransientDeviation,
+      steadyStateEquilibriumError,
+      equilibriumError: steadyStateEquilibriumError ?? seasonalTransientDeviation,
       thresholds,
       // Backwards-compatible fields
       equilibria: [analyticalEq],
@@ -920,6 +1094,7 @@ export function computeReservoirPolicies(params) {
       description: 'Maintain current constant withdrawal rate.',
       netBenefit: statusQuo.metrics.netValue,
       cost: 0,
+      units: '$/year',
       metrics: statusQuo.metrics,
     },
     {
@@ -928,6 +1103,7 @@ export function computeReservoirPolicies(params) {
       description: `Cut withdrawal by ${Math.round(p.rationingCut * 100)}% when storage drops below ${Math.round(p.rationingTriggerLevel * 100)}% capacity.`,
       netBenefit: rationing.metrics.netValue,
       cost: rationing.metrics.daysBelowRationing * p.rationingCostPerDay,
+      units: '$/year',
       metrics: rationing.metrics,
     },
     {
@@ -936,6 +1112,7 @@ export function computeReservoirPolicies(params) {
       description: `Permanent ${Math.round(p.recyclingCut * 100)}% withdrawal reduction via efficiency and recycling.`,
       netBenefit: recyclingNetValue,
       cost: p.recyclingDailyCost * p.simDays,
+      units: '$/year',
       metrics: { ...recycling.metrics, netValue: recyclingNetValue },
     },
   ];

@@ -4,6 +4,7 @@ import {
   mulberry32,
   seededUniform,
   seededNormal,
+  inverseNormalCDF,
   latinHypercube,
   tornadoSensitivity,
   decisionFlipFrontier,
@@ -103,6 +104,29 @@ describe('seededNormal', () => {
     const rng2 = mulberry32(123);
     for (let i = 0; i < 10; i++) {
       assert.equal(seededNormal(rng1, 0, 1), seededNormal(rng2, 0, 1));
+    }
+  });
+});
+
+describe('inverseNormalCDF', () => {
+  test('matches known standard normal quantiles accurately', () => {
+    assert.equal(inverseNormalCDF(0.5), 0);
+    assert.ok(Math.abs(inverseNormalCDF(0.8413447460685429) - 1.0) < 1e-6);
+    assert.ok(Math.abs(inverseNormalCDF(0.975) - 1.959963984540054) < 1e-6);
+    assert.ok(Math.abs(inverseNormalCDF(0.025) + 1.959963984540054) < 1e-6);
+    assert.ok(Math.abs(inverseNormalCDF(0.995) - 2.5758293035489004) < 1e-6);
+  });
+
+  test('is antisymmetric around 0.5', () => {
+    for (const u of [0.01, 0.1, 0.25, 0.4]) {
+      assert.ok(Math.abs(inverseNormalCDF(u) + inverseNormalCDF(1 - u)) < 1e-8);
+    }
+  });
+
+  test('clamps extreme boundaries away from 0 and 1 (no NaN or Infinity)', () => {
+    for (const u of [0, 1, 1e-15, 1 - 1e-15, -0.5, 1.5]) {
+      const z = inverseNormalCDF(u);
+      assert.ok(Number.isFinite(z), `inverseNormalCDF(${u}) was not finite: ${z}`);
     }
   });
 });
@@ -213,6 +237,21 @@ describe('tornadoSensitivity', () => {
     );
     assert.equal(result.rankings.length, 2);
   });
+
+  test('ranks on recommended-policy net benefit (rebalancingCostPerBike has non-zero swing)', () => {
+    const result = tornadoSensitivity(
+      runBikeShareSimulation,
+      { ...BIKE_SHARE_DEFAULTS },
+      {
+        returnRate: { low: 0.3, high: 1.2 },
+        rebalancingCostPerBike: { low: 1.0, high: 8.0 },
+      },
+      'recommendation.netBenefit'
+    );
+    const rebal = result.rankings.find(r => r.parameter === 'rebalancingCostPerBike');
+    assert.ok(rebal, 'Expected rebalancingCostPerBike in rankings');
+    assert.ok(rebal.swing > 1.0, `Expected non-zero swing on recommendation.netBenefit, got ${rebal.swing}`);
+  });
 });
 
 // ============================================================================
@@ -298,19 +337,72 @@ describe('findFlipThreshold', () => {
   const modelFn = (params) => runBikeShareSimulation(params);
   const baseParams = { ...BIKE_SHARE_DEFAULTS };
 
-  test('returns object with required fields', () => {
-    const result = findFlipThreshold(modelFn, baseParams, 'returnRate', 0.3, 1.0);
+  test('returns structured transitions and backward-compatible fields', () => {
+    const result = findFlipThreshold(modelFn, baseParams, 'returnRate', 0.3, 1.2, 1e-6, { units: 'return ratio' });
+    assert.equal(result.parameter, 'returnRate');
+    assert.equal(result.units, 'return ratio');
+    assert.ok(Array.isArray(result.flips));
+    assert.ok(Array.isArray(result.regimes));
+    assert.ok('primaryFlip' in result);
     assert.ok('threshold' in result);
     assert.ok('lowPolicy' in result);
     assert.ok('highPolicy' in result);
     assert.ok('noFlip' in result);
   });
 
-  test('threshold is within search range when flip detected', () => {
-    const result = findFlipThreshold(modelFn, baseParams, 'returnRate', 0.3, 1.0);
-    if (!result.noFlip) {
-      assert.ok(result.threshold >= 0.3 && result.threshold <= 1.0);
-    }
+  test('detects non-vacuous bike-share flip within [0.3, 1.2]', () => {
+    const result = findFlipThreshold(modelFn, baseParams, 'returnRate', 0.3, 1.2, 1e-6, { units: 'return ratio' });
+    assert.equal(result.noFlip, false, 'Bike-share should flip within returnRate [0.3, 1.2]');
+    assert.ok(result.flips.length >= 1);
+    assert.ok(result.primaryFlip);
+    assert.equal(result.primaryFlip.fromPolicy, 'targeted-rebalancing');
+    assert.equal(result.primaryFlip.toPolicy, 'status-quo');
+    assert.ok(result.primaryFlip.value > 0.7 && result.primaryFlip.value < 1.0,
+      `Flip threshold ${result.primaryFlip.value} outside expected range`);
+    assert.ok(result.primaryFlip.marginAtFlip > 0);
+    assert.ok(result.primaryFlip.indifferenceResidual < 0.05);
+  });
+
+  test('detects BOTH transitions in 3-regime ER surge map (status-quo -> divert -> extra-staff)', () => {
+    const result = findFlipThreshold(
+      runERSimulation,
+      { ...ER_DEFAULTS },
+      'surgeMultiplier',
+      1.0,
+      3.0,
+      1e-6,
+      { units: 'x baseline' }
+    );
+    assert.equal(result.noFlip, false);
+    assert.equal(result.flips.length, 2, `Expected 2 flips for 3-regime ER, got ${result.flips.length}`);
+    assert.equal(result.regimes.length, 3);
+
+    assert.equal(result.flips[0].fromPolicy, 'status-quo');
+    assert.equal(result.flips[0].toPolicy, 'divert-non-emergency');
+    assert.ok(result.flips[0].value > 1.3 && result.flips[0].value < 1.7);
+    assert.ok(result.flips[0].marginAtFlip > 0);
+
+    assert.equal(result.flips[1].fromPolicy, 'divert-non-emergency');
+    assert.equal(result.flips[1].toPolicy, 'extra-staff');
+    assert.ok(result.flips[1].value > 2.5 && result.flips[1].value < 3.0);
+    assert.ok(result.flips[1].marginAtFlip > 0);
+  });
+
+  test('detects non-monotone interior regime even when endpoints share the same policy', () => {
+    const result = findFlipThreshold(
+      runReservoirSimulation,
+      { ...RESERVOIR_DEFAULTS },
+      'baseWithdrawal',
+      10,
+      70,
+      1e-6,
+      { units: 'AF/day' }
+    );
+    assert.equal(result.lowPolicy, 'status-quo');
+    assert.equal(result.highPolicy, 'status-quo');
+    assert.equal(result.noFlip, false, 'Should detect interior trigger-based-rationing regime');
+    assert.ok(result.flips.length >= 2);
+    assert.ok(result.regimes.some(r => r.policy === 'trigger-based-rationing'));
   });
 });
 
@@ -379,6 +471,25 @@ describe('monteCarloAnalysis', () => {
   test('samples array is capped at 100', () => {
     const result = monteCarloAnalysis(modelFn, baseParams, distributions, 'metrics.netBenefitPerDay', 500, 42);
     assert.ok(result.samples.length <= 100);
+  });
+
+  test('normal distribution uses LHS inverse-CDF cleanly with zero NaN/Infinity', () => {
+    const normDist = {
+      returnRate: { type: 'normal', mean: 0.85, stdDev: 0.08 },
+    };
+    const r1 = monteCarloAnalysis(modelFn, baseParams, normDist, 'recommendation.netBenefit', 120, 99);
+    const r2 = monteCarloAnalysis(modelFn, baseParams, normDist, 'recommendation.netBenefit', 120, 99);
+    assert.deepEqual(r1.percentiles, r2.percentiles);
+    assert.ok(Number.isFinite(r1.percentiles.p5));
+    assert.ok(Number.isFinite(r1.percentiles.p50));
+    assert.ok(Number.isFinite(r1.percentiles.p95));
+    for (const s of r1.samples) {
+      assert.ok(Number.isFinite(s.params.returnRate));
+      assert.ok(Number.isFinite(s.metricValue));
+    }
+    // LHS stratification keeps sample mean very close to the theoretical mean 0.85
+    const sampleMean = r1.samples.reduce((acc, s) => acc + s.params.returnRate, 0) / r1.samples.length;
+    assert.ok(Math.abs(sampleMean - 0.85) < 0.03, `Sample mean ${sampleMean} drifted too far from 0.85`);
   });
 });
 

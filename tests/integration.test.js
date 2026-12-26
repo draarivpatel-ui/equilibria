@@ -191,8 +191,8 @@ describe('Zero Personal Details', () => {
 describe('Service Worker', () => {
   const swContent = readFileSync(join(ROOT, 'sw.js'), 'utf-8');
 
-  test('uses cache name equilibria-v1', () => {
-    assert.ok(swContent.includes('equilibria-v1'));
+  test('uses cache name equilibria-v2', () => {
+    assert.ok(swContent.includes('equilibria-v2'));
   });
 
   test('cleanup is prefix-scoped', () => {
@@ -389,5 +389,11 @@ describe('End-to-End: Cross-Model Consistency', () => {
     assert.equal(runBikeShareSimulation().policies.length, 3);
     assert.equal(runERSimulation().policies.length, 3);
     assert.equal(runReservoirSimulation().policies.length, 3);
+  });
+
+  test('UI shell includes hero evidence panel and no header tagline', () => {
+    const html = readFileSync(join(ROOT, 'index.html'), 'utf-8');
+    assert.ok(html.includes('id="hero-evidence-panel"'));
+    assert.ok(!html.includes('class="tagline"'));
   });
 });

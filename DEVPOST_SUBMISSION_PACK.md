@@ -20,42 +20,43 @@ The application implements three contrasting real-world dynamical systems, each 
 
 Inspired by the GIL featured prompt: *"What happens to a bike-share station when return rates fall?"*
 
-**Model:** Multi-station nonlinear coupled ODE system where each station tracks bike inventory B(t) in [0, C]. Smooth physical availability factors scale fulfilled departures to zero as B approaches 0 and fulfilled returns to zero as B approaches C. Explicit rebalancing transfers model truck dispatch. The system exhibits a critical return-rate threshold r_crit derived directly from the ODE balance, below which bikes drain from the network and stations progressively collapse.
+**Model:** Coupled heterogeneous 5-station nonlinear ODE system where each station j tracks bike inventory B_j(t) in [0, C]. Heterogeneous station demand weights d_i = baseDepartureRate * w_i and a row-stochastic origin-destination transfer matrix W[i][j] couple rider departures at station i to inbound arrivals across stations j (perturbing station 0 measurably changes station 1's derivative). Smooth physical availability factors scale fulfilled departures to zero as B approaches 0 and fulfilled returns to zero as B approaches C. Explicit rebalancing transfers model truck dispatch. The network exhibits an exact coupled critical return-rate threshold r_crit = 0.8211 derived from summing the ODE balance over all stations at B_min.
 
 **Key Results:**
-- Exact critical return-rate threshold: r_crit = availOut(B_min) / availIn(B_min) from the same ODE balance
+- Exact coupled critical return-rate threshold: r_crit = availOut(B_min) / (availIn(B_min) * (c * availOut(B_min) + (1 - c))) = 0.8211
 - Smooth availability: availOut(B) = B/(B+kEmpty), availIn(B) = (C-B)/((C-B)+kFull)
-- Completed trips and lost trips integrated from the actual 24-hour trajectory
-- Parameterized economics: tripValue, lostTripPenalty, rebalancingCostPerBike, expansionDailyCost
-- Net daily benefit = completedTrips * tripValue - lostTrips * lostTripPenalty - policyCost
+- Distinct 5-station trajectories (Downtown Hub, Transit Center, University, Waterfront, Residential)
+- Completed trips and lost trips integrated from the actual 24-hour coupled trajectory
+- Parameterized economics in $/day: tripValue ($4.50), lostTripPenalty ($3.50), rebalancingCostPerBike ($2.00), truckFixedCost ($65/day), expansionDailyCost ($110/day)
+- Non-vacuous policy flip across returnRate in [0.3, 1.2]: Targeted Rebalancing wins for returnRate < 0.8614 (including default 0.85 at +$1,258.95/day), flipping sharply to Status Quo above 0.8614 ($16.48/day baseline margin); Full Fleet Expansion wins in low-return, high-truck-cost regions of the 2D frontier
 - Three-policy comparison: Status Quo vs. Targeted Rebalancing vs. Full Fleet Expansion, all real re-simulations with zero hardcoded multipliers
-- Verified: returnRate > r_crit stays healthy (emptyStationFraction near 0), returnRate < r_crit drains stations (emptyStationFraction > 0)
+- Verified: returnRate > r_crit stays healthy (emptyStationFraction near 0), returnRate < r_crit drains stations (emptyStationFraction up to 78.7%)
 
-**Decision Answer:** The recommended policy and the exact parameter threshold at which the recommendation flips.
+**Decision Answer:** The recommended policy (with explicit $/day units), the Hero Decision Evidence charts with shaded regimes and r_crit marker, and the exact parameter flip threshold(s) with direction and dollar margin at stake.
 
 ### Contrasting Preset 1: Hospital ER Triage Queue Under Surge
 
 **Model:** M/M/c queue with time-varying arrival rate (surge window) modeled as a fluid ODE. Default parameters set lambda_surge = 9.6/hr > capacity = 8.0/hr during the 4-hour surge window, while rho_base = 0.75 < 1 keeps baseline Erlang-C valid and finite. Steady-state baseline validated against exact Erlang-C formula; transient surge builds a real queue.
 
 **Key Results:**
-- Erlang-C wait probability validated against M/M/1 special case and known analytical values (baseline rho < 1)
+- Erlang-C wait probability validated against M/M/1 special case and known analytical values (baseline rho = 0.75 < 1)
 - Transient surge trajectory via fluid ODE: dQ/dt = lambda(t) - mu * min(Q, c) with lambda_surge > c*mu
 - Verified peakQueue > 0 and avgWaitMinutes > 0 under surge
-- Three-policy comparison: Status Quo vs. Hire Extra Staff vs. Divert Non-Emergency, all real re-simulations
-- Hire Extra Staff (+2 doctors, capacity 12/hr > 9.6/hr) genuinely eliminates the surge backlog
+- Three-policy comparison on unified -(waitCost + policyCost) $/day basis: Status Quo vs. Divert Non-Emergency vs. Hire Extra Staff, all real re-simulations
+- Exact three-regime transitions detected by scan-plus-bisection findFlipThreshold: Status Quo -> Divert Non-Emergency at surgeMultiplier = 1.4936 ($121.22/day baseline margin) and Divert Non-Emergency -> Hire Extra Staff at surgeMultiplier = 2.8004 ($260.00/day baseline margin)
 
 ### Contrasting Preset 2: Watershed Reservoir Drought Tipping Point
 
-**Model:** Nonlinear storage-area evaporation ODE with smooth zero-floor protection. Storage NEVER goes negative under any parameter set. Unified simulated ODE and exact analytical equilibrium.
+**Model:** Nonlinear storage-area evaporation ODE with smooth zero-floor protection. Storage NEVER goes negative under any parameter set. Unified simulated ODE and exact unforced analytical equilibrium.
 
 **Key Results:**
-- Exact analytical equilibrium: S_star = S_max * ((I_mean - W) / e0)^(1/alpha)
-- Critical thresholds (honest naming, not fold bifurcations): W_depletion = I_mean, W_rationing = I_mean - e0*(S_ration/S_max)^alpha
+- Exact unforced analytical equilibrium: S_star = S_max * ((I_mean - W) / e0)^(1/alpha) = 480.75 AF
+- Critical thresholds (honest naming, not fold bifurcations): W_depletion = I_mean (50 AF/day), W_rationing = I_mean - e0*(S_ration/S_max)^alpha (45.07 AF/day)
 - Smooth zero-floor: withdrawal and evaporation scale to 0 as S approaches 0; S = max(0, S) clamped after every RK4 step
 - Verified minStorage >= 0 even under extreme drought
-- RK4 long-time state matches analytical equilibrium to < 1e-4
-- Mass balance residual < 1e-6 via RK4 augmented state variable
-- Three-policy comparison: Status Quo vs. Trigger-Based Rationing vs. Demand Management + Recycling, all real re-simulations
+- Unforced steady-state validation (seasonalAmplitude = 0, 5000-day horizon, dt = 0.5) matches analytical equilibrium to < 1e-4 (measured ~3.33e-6 AF), reported separately from the 365-day seasonal transient deviation (~302.69 AF at seasonalAmplitude = 0.3)
+- Mass balance residual ~1.02e-12 (<= 2e-12) via RK4 augmented state variable
+- Three-policy comparison in $/year: Status Quo vs. Trigger-Based Rationing vs. Demand Management + Recycling, all real re-simulations
 
 ---
 
@@ -64,16 +65,17 @@ Inspired by the GIL featured prompt: *"What happens to a bike-share station when
 ### 1. Mathematical Reasoning & Correctness (30%)
 
 - **RK4 integrator:** Classical 4th-order Runge-Kutta with adaptive step-halving and Richardson error estimation. Convergence order verified at approximately 4.00 across three test problems (exponential decay, logistic growth, harmonic oscillator).
-- **Analytical validation:** Every numerical result is checked against closed-form solutions. Erlang-C validated against M/M/1 identity and known values. Reservoir analytical equilibrium matches RK4 long-time state to < 1e-4. Conservation invariants (mass balance via RK4 augmented state, energy) verified to machine precision (< 1e-12).
+- **Analytical validation:** Every numerical result is checked against closed-form solutions. Erlang-C validated against M/M/1 identity and known values. Unforced steady-state reservoir equilibrium (seasonalAmplitude = 0, 5000-day horizon, dt = 0.5) matches RK4 to < 1e-4 (measured ~3.33e-6 AF). Conservation invariants verified to machine-scale precision (reservoir mass balance via RK4 augmented state: ~1.02e-12, <= 2e-12; harmonic oscillator energy drift: ~2.07e-14).
 - **Critical threshold analysis:** Depletion and rationing thresholds computed analytically from the exact same ODE that is simulated, verified numerically.
 - **Queueing theory:** Exact Erlang-C formula with Little's Law consistency checks. Baseline (rho < 1) and transient surge (lambda > capacity) clearly separated.
 
 ### 2. Validation & Sensitivity Analysis (25%)
 
 - **Live validation dashboard:** Shows L-infinity error (< 1e-8), convergence order (~4.00), and conservation residuals in real time.
-- **Tornado sensitivity:** One-at-a-time parameter variation ranked by swing on the decision metric.
+- **Tornado sensitivity:** One-at-a-time parameter variation ranked by swing on the recommended-policy net benefit (`recommendation.netBenefit`).
 - **2D decision-flip frontier:** Grid sweep over two uncertain parameters with heatmap showing exact policy boundary curves.
-- **Monte Carlo stability:** Latin Hypercube sampling with seeded Mulberry32 PRNG (zero unseeded Math.random). Produces 5th/50th/95th percentile bands and recommendation flip probability.
+- **Multi-transition flip detection:** Fine scan plus bisection boundary refinement detects every transition across 3+ policies and non-monotone regimes.
+- **Monte Carlo stability:** Latin Hypercube sampling with seeded Mulberry32 PRNG (zero unseeded Math.random) and clamped Acklam inverse-normal CDF for normal marginals. Produces 5th/50th/95th percentile bands and recommendation flip probability.
 - **Assumption stress tests:** Full analytical validation suite with 8 test categories.
 
 ### 3. Problem Formulation & Methodology (20%)
@@ -85,7 +87,8 @@ Inspired by the GIL featured prompt: *"What happens to a bike-share station when
 
 ### 4. Insight & Practical Relevance (15%)
 
-- **Decision Card at top:** Recommended Policy, Expected Net Benefit, Decision Stability %, and Exact Flip Threshold.
+- **Decision Card at top:** Recommended Policy, Expected Net Benefit (with explicit $/day or $/year units), Decision Stability %, and structured Flip Threshold(s) with parameter name, units, direction, policy transitions, and dollar margin at stake.
+- **Hero Decision Evidence charts:** Publication-grade SVG charts right on the Decision Tab showing station collapse vs return rate (`r_crit` marker and shaded collapse regime) and policy net benefit frontiers with shaded winning-policy regimes.
 - **Actionable output:** Each scenario produces a specific, quantified recommendation.
 - **What-would-change analysis:** The 2D frontier and flip threshold directly answer "What would change your recommendation?"
 
@@ -93,7 +96,7 @@ Inspired by the GIL featured prompt: *"What happens to a bike-share station when
 
 - **High-contrast scientific UI:** Light/dark toggle, responsive SVG charts with viewBox.
 - **Zero external dependencies:** No CDNs, no external fonts, no unseeded Math.random.
-- **Offline-first:** Service worker with prefix-scoped cache cleanup (equilibria-v1).
+- **Offline-first:** Service worker with prefix-scoped cache cleanup (equilibria-v2).
 - **Guided 5-step demo:** Interactive walkthrough dock.
 - **Reproducible exports:** CSV (with formula-injection escaping), JSON (with FNV-1a verification digest), and auto-generated Markdown Decision Evidence Brief.
 - **Comprehensive test suite:** 150+ tests via node --test.
@@ -119,8 +122,8 @@ Inspired by the GIL featured prompt: *"What happens to a bike-share station when
 | Exponential decay L-inf error | < 1e-8 | < 1e-10 |
 | Erlang-C M/M/1 identity | exact | < 1e-10 error |
 | Bike-share conservation | exact | < 1e-10 residual |
-| Reservoir mass balance (RK4 augmented state) | < 1e-6 | < 1e-12 |
-| Reservoir RK4 vs analytical equilibrium | < 1e-4 | < 1e-5 |
+| Reservoir mass balance (RK4 augmented state) | <= 2e-12 | ~1.02e-12 |
+| Reservoir RK4 vs analytical eq. (seasonalAmplitude=0, 5000d) | < 1e-4 | ~3.33e-6 |
 | Reservoir minStorage under extreme drought | >= 0 | >= 0 (verified) |
 | ER surge peakQueue under lambda > capacity | > 0 | > 0 (verified) |
 | Bike-share departures non-zero | > 0 | > 0 (verified) |

@@ -380,4 +380,28 @@ describe('generateDecisionBrief', () => {
     assert.ok(!md.includes('\u2014'), 'Contains em dash');
     assert.ok(!md.includes('\u2013'), 'Contains en dash');
   });
+
+  test('includes explicit $/day units and structured multi-flip transitions', () => {
+    const structuredSens = {
+      ...sensitivityResult,
+      flipThreshold: {
+        parameter: 'surgeMultiplier',
+        units: 'x baseline',
+        benefitUnits: '$/day',
+        noFlip: false,
+        threshold: 1.4936,
+        flips: [
+          { value: 1.4936, fromPolicy: 'status-quo', fromPolicyName: 'Status Quo', toPolicy: 'divert-non-emergency', toPolicyName: 'Divert Non-Emergency', marginAtFlip: 121.22 },
+          { value: 2.8004, fromPolicy: 'divert-non-emergency', fromPolicyName: 'Divert Non-Emergency', toPolicy: 'extra-staff', toPolicyName: 'Hire Extra Staff', marginAtFlip: 260.0 },
+        ],
+      },
+    };
+    const md = generateDecisionBrief(modelResult, structuredSens, validationResult);
+    assert.ok(md.includes('$/day'));
+    assert.ok(md.includes('Status Quo'));
+    assert.ok(md.includes('Divert Non-Emergency'));
+    assert.ok(md.includes('Hire Extra Staff'));
+    assert.ok(md.includes('1.4936'));
+    assert.ok(md.includes('2.8004'));
+  });
 });

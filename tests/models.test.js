@@ -4,6 +4,7 @@ import {
   BIKE_SHARE_DEFAULTS,
   ER_DEFAULTS,
   RESERVOIR_DEFAULTS,
+  getBikeShareNetwork,
   availOut,
   availIn,
   bikeShareCriticalReturnRate,
@@ -24,6 +25,7 @@ import {
   reservoirCriticalThresholds,
   reservoirFoldBifurcation,
   reservoirEquilibria,
+  computeReservoirSteadyStateError,
   runReservoirSimulation,
   computeReservoirPolicies,
   checkBikeShareConservation,
@@ -83,8 +85,18 @@ describe('availIn', () => {
 // ============================================================================
 
 describe('bikeShareCriticalReturnRate', () => {
-  test('r_crit is derived from ODE balance at service threshold', () => {
+  test('r_crit is derived from coupled network ODE balance at service threshold', () => {
     const p = { ...BIKE_SHARE_DEFAULTS };
+    const rCrit = bikeShareCriticalReturnRate(p);
+    const aOut = availOut(p.serviceThreshold, p.kEmpty);
+    const aIn = availIn(p.serviceThreshold, p.capacityPerStation, p.kFull);
+    const c = p.couplingStrength;
+    const expected = aOut / (aIn * (c * aOut + (1 - c)));
+    assert.ok(Math.abs(rCrit - expected) < 1e-10);
+  });
+
+  test('r_crit reduces to uncoupled availOut/availIn when couplingStrength is 0', () => {
+    const p = { ...BIKE_SHARE_DEFAULTS, couplingStrength: 0 };
     const rCrit = bikeShareCriticalReturnRate(p);
     const expected = availOut(p.serviceThreshold, p.kEmpty) /
       availIn(p.serviceThreshold, p.capacityPerStation, p.kFull);
@@ -182,6 +194,31 @@ describe('bikeShareDerivative', () => {
       const y = new Array(n).fill(10);
       const dydt = bikeShareDerivative(0, y, params);
       assert.equal(dydt.length, n);
+    }
+  });
+
+  test('inter-station coupling: perturbing station 0 measurably changes station 1 derivative', () => {
+    const params = { ...BIKE_SHARE_DEFAULTS };
+    const yBase = [10, 10, 10, 10, 10];
+    const yPerturbed = [0.5, 10, 10, 10, 10]; // drop bikes at station 0 only
+    const dBase = bikeShareDerivative(0, yBase, params);
+    const dPerturbed = bikeShareDerivative(0, yPerturbed, params);
+    // Station 1 receives bikes departing station 0 via W[0][1] > 0;
+    // draining station 0 must strictly reduce station 1's inflow derivative
+    const delta1 = dBase[1] - dPerturbed[1];
+    assert.ok(delta1 > 0.05, `Expected measurable coupling delta > 0.05, got ${delta1}`);
+  });
+
+  test('origin-destination transfer matrix is row-stochastic and demand weights average to 1', () => {
+    for (const n of [1, 3, 5, 8]) {
+      const net = getBikeShareNetwork({ numStations: n });
+      assert.equal(net.demandWeights.length, n);
+      const meanW = net.demandWeights.reduce((a, b) => a + b, 0) / n;
+      assert.ok(Math.abs(meanW - 1.0) < 1e-10, `Mean demand weight for n=${n} was ${meanW}`);
+      for (let i = 0; i < n; i++) {
+        const rowSum = net.transferMatrix[i].reduce((a, b) => a + b, 0);
+        assert.ok(Math.abs(rowSum - 1.0) < 1e-10, `Row ${i} sum for n=${n} was ${rowSum}`);
+      }
     }
   });
 });
@@ -291,6 +328,38 @@ describe('runBikeShareSimulation', () => {
     const accounted = result.metrics.completedTripsPerDay + result.metrics.lostTripsFromEmpty;
     assert.ok(Math.abs(accounted - totalDemand) < totalDemand * 0.01,
       `completed (${result.metrics.completedTripsPerDay}) + lostFromEmpty (${result.metrics.lostTripsFromEmpty}) = ${accounted}, expected ~${totalDemand}`);
+  });
+
+  test('heterogeneous 5-station trajectories are visibly distinct (not bit-identical)', () => {
+    const result = runBikeShareSimulation();
+    const finalState = result.trajectory.y[result.trajectory.y.length - 1];
+    assert.equal(finalState.length, 5);
+    assert.equal(result.stationNames.length, 5);
+    const uniqueFinal = new Set(finalState.map(v => v.toFixed(3)));
+    assert.equal(uniqueFinal.size, 5, `Expected 5 distinct station final levels, got ${finalState}`);
+    const spread = Math.max(...finalState) - Math.min(...finalState);
+    assert.ok(spread > 1.0, `Expected visible trajectory spread > 1.0 bikes, got ${spread}`);
+  });
+
+  test('non-vacuous policy regimes across returnRate [0.3, 1.2]', () => {
+    const lowReturn = runBikeShareSimulation({ returnRate: 0.5 });
+    const highReturn = runBikeShareSimulation({ returnRate: 1.0 });
+    const expensiveTrucks = runBikeShareSimulation({ returnRate: 0.5, rebalancingCostPerBike: 6.0 });
+    assert.equal(lowReturn.recommendation.id, 'targeted-rebalancing',
+      `Expected targeted-rebalancing at returnRate=0.5, got ${lowReturn.recommendation.id}`);
+    assert.equal(highReturn.recommendation.id, 'status-quo',
+      `Expected status-quo at returnRate=1.0, got ${highReturn.recommendation.id}`);
+    assert.equal(expensiveTrucks.recommendation.id, 'full-fleet-expansion',
+      `Expected full-fleet-expansion at low return + high truck cost, got ${expensiveTrucks.recommendation.id}`);
+  });
+
+  test('explicit $/day units attached to bike-share result and policies', () => {
+    const result = runBikeShareSimulation();
+    assert.equal(result.units.benefit, '$/day');
+    assert.equal(result.units.cost, '$/day');
+    for (const pol of result.policies) {
+      assert.equal(pol.units, '$/day');
+    }
   });
 });
 
@@ -869,6 +938,29 @@ describe('runReservoirSimulation', () => {
     assert.ok(typeof result.metrics.thresholds.depletionWithdrawal === 'number');
     assert.ok(typeof result.metrics.thresholds.rationingWithdrawal === 'number');
     assert.ok(typeof result.metrics.thresholds.analyticalEquilibrium === 'number');
+  });
+
+  test('distinguishes 365-day seasonal transient deviation from unforced steady-state equilibrium error', () => {
+    const result = runReservoirSimulation();
+    // Default seasonalAmplitude = 0.3 creates a large 365-day transient seasonal deviation
+    assert.ok(result.metrics.seasonalTransientDeviation > 10,
+      `Expected seasonalTransientDeviation > 10 AF, got ${result.metrics.seasonalTransientDeviation}`);
+    // Unforced long-horizon steady-state validation residual must be < 1e-4
+    assert.ok(typeof result.metrics.steadyStateEquilibriumError === 'number');
+    assert.ok(result.metrics.steadyStateEquilibriumError < 1e-4,
+      `Expected steadyStateEquilibriumError < 1e-4, got ${result.metrics.steadyStateEquilibriumError}`);
+    // Direct helper matches
+    const directErr = computeReservoirSteadyStateError(result.params);
+    assert.ok(directErr < 1e-4);
+  });
+
+  test('explicit $/year units attached to reservoir result and policies', () => {
+    const result = runReservoirSimulation();
+    assert.equal(result.units.benefit, '$/year');
+    assert.equal(result.units.cost, '$/year');
+    for (const pol of result.policies) {
+      assert.equal(pol.units, '$/year');
+    }
   });
 });
 

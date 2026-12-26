@@ -51,10 +51,64 @@ export function seededUniform(rng, low, high) {
 }
 
 /**
- * Seeded random sample from normal distribution via Box-Muller.
+ * Inverse standard normal CDF via Peter Acklam's rational approximation.
+ * Relative error < 1.15e-9 across (0, 1).
+ * Clamps u away from 0 and 1 so log(0), NaN, and Infinity are impossible.
+ * @param {number} u - probability in [0, 1]
+ * @returns {number} standard normal quantile z
+ */
+export function inverseNormalCDF(u) {
+  const p = Math.min(1 - 1e-12, Math.max(1e-12, Number(u)));
+
+  const a1 = -3.969683028665376e+01;
+  const a2 =  2.209460984245205e+02;
+  const a3 = -2.759285104469687e+02;
+  const a4 =  1.383577518672690e+02;
+  const a5 = -3.066479806614716e+01;
+  const a6 =  2.506628277459239e+00;
+
+  const b1 = -5.447609879822406e+01;
+  const b2 =  1.615858368580409e+02;
+  const b3 = -1.556989798598866e+02;
+  const b4 =  6.680131188771972e+01;
+  const b5 = -1.328068155288572e+01;
+
+  const c1 = -7.784894002430293e-03;
+  const c2 = -3.223964580411365e-01;
+  const c3 = -2.400758277161838e+00;
+  const c4 = -2.549732539343734e+00;
+  const c5 =  4.374664141464968e+00;
+  const c6 =  2.938163982698783e+00;
+
+  const d1 =  7.784695709041462e-03;
+  const d2 =  3.224671290700398e-01;
+  const d3 =  2.445134137142996e+00;
+  const d4 =  3.754408661907416e+00;
+
+  const pLow = 0.02425;
+  const pHigh = 1 - pLow;
+
+  if (p < pLow) {
+    const q = Math.sqrt(-2 * Math.log(p));
+    return (((((c1 * q + c2) * q + c3) * q + c4) * q + c5) * q + c6) /
+      ((((d1 * q + d2) * q + d3) * q + d4) * q + 1);
+  }
+  if (p <= pHigh) {
+    const q = p - 0.5;
+    const r = q * q;
+    return (((((a1 * r + a2) * r + a3) * r + a4) * r + a5) * r + a6) * q /
+      (((((b1 * r + b2) * r + b3) * r + b4) * r + b5) * r + 1);
+  }
+  const q = Math.sqrt(-2 * Math.log(1 - p));
+  return -(((((c1 * q + c2) * q + c3) * q + c4) * q + c5) * q + c6) /
+    ((((d1 * q + d2) * q + d3) * q + d4) * q + 1);
+}
+
+/**
+ * Seeded random sample from normal distribution via clamped Box-Muller.
  */
 export function seededNormal(rng, mean, stdDev) {
-  const u1 = rng();
+  const u1 = Math.max(1e-12, Math.min(1 - 1e-12, rng()));
   const u2 = rng();
   const z = Math.sqrt(-2 * Math.log(u1)) * Math.cos(2 * Math.PI * u2);
   return mean + stdDev * z;
@@ -104,23 +158,23 @@ export function latinHypercube(n, k, seed) {
 /**
  * Run one-at-a-time sensitivity analysis (Tornado diagram).
  * For each parameter, vary from low to high while holding others at baseline.
- * Rank parameters by swing in the decision metric.
+ * Rank parameters by swing in the decision metric (defaults to recommended-policy net benefit).
  *
- * @param {Function} modelFn - function(params) => { metrics: { ... } }
+ * @param {Function} modelFn - function(params) => { metrics: { ... }, recommendation: { ... } }
  * @param {object} baseParams - baseline parameter values
  * @param {object} paramRanges - { paramName: { low, high } }
- * @param {string} metricKey - which metric to track (e.g., 'netSocialValue')
- * @returns {{ rankings: Array, baseline: number }}
+ * @param {string} metricKey - which metric to track (default: 'recommendation.netBenefit')
+ * @returns {{ rankings: Array, baseline: number, metricKey: string }}
  */
-export function tornadoSensitivity(modelFn, baseParams, paramRanges, metricKey) {
-  const baselineResult = modelFn(baseParams);
+export function tornadoSensitivity(modelFn, baseParams, paramRanges, metricKey = 'recommendation.netBenefit') {
+  const baselineResult = modelFn({ ...baseParams, _skipSteadyStateCheck: true });
   const baseline = extractMetric(baselineResult, metricKey);
 
   const rankings = [];
 
   for (const [param, range] of Object.entries(paramRanges)) {
-    const lowParams = { ...baseParams, [param]: range.low };
-    const highParams = { ...baseParams, [param]: range.high };
+    const lowParams = { ...baseParams, [param]: range.low, _skipSteadyStateCheck: true };
+    const highParams = { ...baseParams, [param]: range.high, _skipSteadyStateCheck: true };
 
     const lowResult = modelFn(lowParams);
     const highResult = modelFn(highParams);
@@ -148,7 +202,7 @@ export function tornadoSensitivity(modelFn, baseParams, paramRanges, metricKey) 
   // Sort by swing descending
   rankings.sort((a, b) => b.swing - a.swing);
 
-  return { rankings, baseline };
+  return { rankings, baseline, metricKey };
 }
 
 /**
@@ -202,6 +256,7 @@ export function decisionFlipFrontier(modelFn, baseParams, param1, range1, param2
         ...baseParams,
         [param1]: param1Values[i],
         [param2]: param2Values[j],
+        _skipSteadyStateCheck: true,
       };
       const result = modelFn(params);
       const policyId = result.recommendation?.id ?? 'unknown';
@@ -250,46 +305,168 @@ export function decisionFlipFrontier(modelFn, baseParams, param1, range1, param2
 }
 
 /**
- * Find the exact decision-flip threshold for a single parameter.
- * Binary search for the critical value where recommendation changes.
+ * Refine all policy transitions inside [lo, hi] via bisection (handles 3+ policies
+ * and non-monotone transitions if an intermediate regime appears inside a bracket).
+ */
+function refineBracketTransitions(evalAt, lo, loPolicy, hi, hiPolicy, tol, depth = 0) {
+  if (loPolicy === hiPolicy) return [];
+  if (hi - lo <= tol || depth > 40) {
+    return [{ value: (lo + hi) / 2, fromPolicy: loPolicy, toPolicy: hiPolicy }];
+  }
+
+  const mid = (lo + hi) / 2;
+  const midRes = evalAt(mid);
+  const midPolicy = midRes.recommendation?.id ?? 'unknown';
+
+  if (midPolicy === loPolicy) {
+    return refineBracketTransitions(evalAt, mid, midPolicy, hi, hiPolicy, tol, depth + 1);
+  }
+  if (midPolicy === hiPolicy) {
+    return refineBracketTransitions(evalAt, lo, loPolicy, mid, midPolicy, tol, depth + 1);
+  }
+  // Third intermediate policy discovered inside the bracket: split and refine both sides
+  return [
+    ...refineBracketTransitions(evalAt, lo, loPolicy, mid, midPolicy, tol, depth + 1),
+    ...refineBracketTransitions(evalAt, mid, midPolicy, hi, hiPolicy, tol, depth + 1),
+  ];
+}
+
+/**
+ * Find ALL exact decision-flip thresholds for a single parameter across [low, high].
+ * Uses a fine scan across the parameter range plus bisection boundary refinement for
+ * every policy transition (supports 3+ policies and non-monotone policy maps).
  *
  * @param {Function} modelFn - function(params) => result
  * @param {object} baseParams - baseline parameters
  * @param {string} param - parameter to sweep
  * @param {number} low - low bound
  * @param {number} high - high bound
- * @param {number} tol - convergence tolerance
- * @returns {{ threshold: number, lowPolicy: string, highPolicy: string }}
+ * @param {number} tol - bisection convergence tolerance
+ * @param {object} options - optional { steps, units }
+ * @returns {object} structured transitions with backward-compatible threshold/noFlip fields
  */
-export function findFlipThreshold(modelFn, baseParams, param, low, high, tol = 1e-6) {
-  const lowResult = modelFn({ ...baseParams, [param]: low });
-  const highResult = modelFn({ ...baseParams, [param]: high });
-  const lowPolicy = lowResult.recommendation?.id ?? 'unknown';
-  const highPolicy = highResult.recommendation?.id ?? 'unknown';
+export function findFlipThreshold(modelFn, baseParams, param, low, high, tol = 1e-6, options = {}) {
+  const steps = options.steps ?? 80;
+  const units = options.units ?? '';
 
-  if (lowPolicy === highPolicy) {
-    return { threshold: null, lowPolicy, highPolicy, noFlip: true };
+  const evalAt = (val) => modelFn({ ...baseParams, [param]: val, _skipSteadyStateCheck: true });
+
+  const baseResult = modelFn({ ...baseParams, _skipSteadyStateCheck: true });
+  const policyNameMap = {};
+  const baseBenefitsById = {};
+  for (const pol of (baseResult.policies ?? [])) {
+    policyNameMap[pol.id] = pol.name;
+    baseBenefitsById[pol.id] = pol.netBenefit;
   }
 
-  // Binary search for flip point
-  let lo = low;
-  let hi = high;
-  while (hi - lo > tol) {
-    const mid = (lo + hi) / 2;
-    const midResult = modelFn({ ...baseParams, [param]: mid });
-    const midPolicy = midResult.recommendation?.id ?? 'unknown';
-    if (midPolicy === lowPolicy) {
-      lo = mid;
+  // Fine scan across [low, high]
+  const scanX = new Array(steps + 1);
+  const scanPolicy = new Array(steps + 1);
+  for (let i = 0; i <= steps; i++) {
+    const x = low + ((high - low) * i) / steps;
+    const res = evalAt(x);
+    const id = res.recommendation?.id ?? 'unknown';
+    scanX[i] = x;
+    scanPolicy[i] = id;
+    if (res.recommendation?.name) {
+      policyNameMap[id] = res.recommendation.name;
+    }
+    for (const pol of (res.policies ?? [])) {
+      if (!policyNameMap[pol.id]) policyNameMap[pol.id] = pol.name;
+    }
+  }
+
+  // Refine every bracket where policy changes
+  const rawFlips = [];
+  for (let i = 0; i < steps; i++) {
+    if (scanPolicy[i] !== scanPolicy[i + 1]) {
+      const found = refineBracketTransitions(
+        evalAt,
+        scanX[i],
+        scanPolicy[i],
+        scanX[i + 1],
+        scanPolicy[i + 1],
+        tol
+      );
+      rawFlips.push(...found);
+    }
+  }
+
+  // Enrich flips with policy names, baseline dollar margin at stake, and indifference check
+  const flips = rawFlips.map((f) => {
+    const atFlip = evalAt(f.value);
+    const pFrom = (atFlip.policies ?? []).find(p => p.id === f.fromPolicy);
+    const pTo = (atFlip.policies ?? []).find(p => p.id === f.toPolicy);
+    const indifferenceResidual = (pFrom && pTo) ? Math.abs(pFrom.netBenefit - pTo.netBenefit) : 0;
+    const netBenefitAtFlip = pTo ? pTo.netBenefit : (atFlip.recommendation?.netBenefit ?? 0);
+
+    // Dollar margin separating the two policies at the current baseline operating point
+    const bFrom = baseBenefitsById[f.fromPolicy];
+    const bTo = baseBenefitsById[f.toPolicy];
+    const marginAtFlip = (typeof bFrom === 'number' && typeof bTo === 'number')
+      ? Math.abs(bFrom - bTo)
+      : indifferenceResidual;
+
+    return {
+      value: f.value,
+      fromPolicy: f.fromPolicy,
+      fromPolicyName: policyNameMap[f.fromPolicy] ?? f.fromPolicy,
+      toPolicy: f.toPolicy,
+      toPolicyName: policyNameMap[f.toPolicy] ?? f.toPolicy,
+      marginAtFlip,
+      netBenefitAtFlip,
+      indifferenceResidual,
+    };
+  });
+
+  // Build ordered contiguous regimes covering [low, high]
+  const regimes = [];
+  let cursor = low;
+  let currentPolicy = scanPolicy[0];
+  for (const f of flips) {
+    regimes.push({
+      policy: currentPolicy,
+      policyName: policyNameMap[currentPolicy] ?? currentPolicy,
+      min: cursor,
+      max: f.value,
+    });
+    cursor = f.value;
+    currentPolicy = f.toPolicy;
+  }
+  regimes.push({
+    policy: currentPolicy,
+    policyName: policyNameMap[currentPolicy] ?? currentPolicy,
+    min: cursor,
+    max: high,
+  });
+
+  // Select primaryFlip: transition nearest to current baseline parameter value
+  const currentValue = baseParams[param];
+  let primaryFlip = null;
+  if (flips.length > 0) {
+    if (typeof currentValue === 'number' && isFinite(currentValue)) {
+      primaryFlip = flips.reduce((best, f) =>
+        Math.abs(f.value - currentValue) < Math.abs(best.value - currentValue) ? f : best
+      , flips[0]);
     } else {
-      hi = mid;
+      primaryFlip = flips[0];
     }
   }
 
   return {
-    threshold: (lo + hi) / 2,
-    lowPolicy,
-    highPolicy,
-    noFlip: false,
+    parameter: param,
+    units,
+    benefitUnits: baseResult.units?.benefit ?? '',
+    currentValue: typeof currentValue === 'number' ? currentValue : null,
+    range: { low, high },
+    flips,
+    primaryFlip,
+    regimes,
+    // Backward-compatible fields
+    threshold: primaryFlip ? primaryFlip.value : null,
+    lowPolicy: regimes[0].policy,
+    highPolicy: regimes[regimes.length - 1].policy,
+    noFlip: flips.length === 0,
   };
 }
 
@@ -318,14 +495,14 @@ export function monteCarloAnalysis(modelFn, baseParams, paramDistributions, metr
 
   const metricValues = [];
   const policyCounts = {};
-  const baselineResult = modelFn(baseParams);
+  const baselineResult = modelFn({ ...baseParams, _skipSteadyStateCheck: true });
   const baselinePolicy = baselineResult.recommendation?.id ?? 'unknown';
   let flipCount = 0;
 
   const samples = [];
 
   for (let i = 0; i < nSamples; i++) {
-    const params = { ...baseParams };
+    const params = { ...baseParams, _skipSteadyStateCheck: true };
     const sampleParams = {};
 
     for (let j = 0; j < k; j++) {
@@ -335,10 +512,9 @@ export function monteCarloAnalysis(modelFn, baseParams, paramDistributions, metr
 
       let value;
       if (dist.type === 'normal') {
-        // Convert uniform to normal via inverse CDF approximation
-        // Using Box-Muller with the LHS uniform value
-        const rng = mulberry32(seed + i * 1000 + j);
-        value = seededNormal(rng, dist.mean, dist.stdDev);
+        // Transform stratified LHS uniform sample via Acklam inverse normal CDF
+        // (clamped away from 0 and 1 inside inverseNormalCDF)
+        value = dist.mean + dist.stdDev * inverseNormalCDF(u);
       } else {
         // Uniform distribution
         value = dist.low + (dist.high - dist.low) * u;
