@@ -226,9 +226,9 @@ describe('First-10-Seconds UX Shell', () => {
     assert.ok(!/<p[\s>]/.test(logoMatch[1]), 'no paragraph inside the logo block');
   });
 
-  test('sw.js uses equilibria-v9 and precaches the new UI modules', () => {
+  test('sw.js uses equilibria-v10 and precaches the new UI modules', () => {
     const sw = readFileSync(join(ROOT, 'sw.js'), 'utf-8');
-    assert.ok(sw.includes('equilibria-v9'));
+    assert.ok(sw.includes('equilibria-v10'));
     assert.ok(sw.includes("'./src/ui/verdict.js'"));
     assert.ok(sw.includes("'./src/ui/walkthrough.js'"));
     assert.ok(sw.includes("'./src/ui/params.js'"));

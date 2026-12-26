@@ -185,11 +185,12 @@ describe('v7 P2: mobile touch targets >= 44px at the 640px breakpoint', () => {
 });
 
 describe('v7 release sync', () => {
-  test('sw.js cache name is equilibria-v9 with no v6/v8 leftover', () => {
+  test('sw.js cache name is equilibria-v10 with no v6/v8/v9 leftover', () => {
     const sw = readRepo('sw.js');
-    assert.ok(sw.includes('equilibria-v9'));
+    assert.ok(sw.includes('equilibria-v10'));
     assert.ok(!sw.includes('equilibria-v6'));
     assert.ok(!sw.includes('equilibria-v8'));
+    assert.ok(!sw.includes('equilibria-v9'));
   });
 
   test('version strings are synced at 9.0.0', () => {
@@ -203,6 +204,6 @@ describe('v7 release sync', () => {
     const check = readRepo('scripts/check.js');
     assert.ok(check.includes('Form-Control Border Contrast'));
     assert.ok(check.includes("'control-border'"));
-    assert.ok(check.includes('equilibria-v9'));
+    assert.ok(check.includes('equilibria-v10'));
   });
 });

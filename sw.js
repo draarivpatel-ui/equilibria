@@ -1,11 +1,11 @@
 /**
  * Equilibria Service Worker
  * Offline-first caching with strictly prefix-scoped cleanup.
- * Cache name: equilibria-v9
+ * Cache name: equilibria-v10
  * Cleanup: only deletes caches starting with 'equilibria-'
  */
 
-const CACHE_NAME = 'equilibria-v9';
+const CACHE_NAME = 'equilibria-v10';
 const CACHE_PREFIX = 'equilibria-';
 
 const PRECACHE_URLS = [
@@ -50,7 +50,9 @@ self.addEventListener('activate', (event) => {
   );
 });
 
-// Fetch: cache-first strategy with network fallback
+// Fetch: cache-first strategy with network fallback.
+// All cache reads go through caches.open(CACHE_NAME) so nothing outside the
+// Equilibria cache namespace is ever matched or served.
 self.addEventListener('fetch', (event) => {
   // Only handle GET requests
   if (event.request.method !== 'GET') return;
@@ -59,26 +61,37 @@ self.addEventListener('fetch', (event) => {
   const url = new URL(event.request.url);
   if (url.origin !== self.location.origin) return;
 
+  // Open the named cache once per fetch; every read and write stays in scope.
+  const cachePromise = caches.open(CACHE_NAME);
+
   event.respondWith(
-    caches.match(event.request)
+    cachePromise
+      .then((cache) => cache.match(event.request, { ignoreSearch: true }))
       .then((cachedResponse) => {
         if (cachedResponse) {
           return cachedResponse;
         }
         return fetch(event.request)
           .then((networkResponse) => {
-            // Cache successful responses
+            // Cache successful responses. Register the write with
+            // event.waitUntil synchronously (never inside a .then) so the
+            // worker stays alive until the put settles. A quota error must
+            // never break serving the response, so swallow it.
             if (networkResponse.ok) {
               const responseClone = networkResponse.clone();
-              caches.open(CACHE_NAME)
-                .then((cache) => cache.put(event.request, responseClone));
+              const cacheWritePromise = cachePromise
+                .then((cache) => cache.put(event.request, responseClone))
+                .catch(() => {});
+              event.waitUntil(cacheWritePromise);
             }
             return networkResponse;
           })
           .catch(() => {
-            // Offline fallback for navigation requests
+            // Offline fallback for navigation requests only
             if (event.request.mode === 'navigate') {
-              return caches.match('./index.html');
+              return cachePromise.then((cache) =>
+                cache.match('./index.html', { ignoreSearch: true })
+              );
             }
             return new Response('Offline', { status: 503 });
           });

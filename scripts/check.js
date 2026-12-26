@@ -261,10 +261,10 @@ check('Service Worker', () => {
   }
   const content = readFileSync(path, 'utf-8');
 
-  if (content.includes('equilibria-v9')) {
-    pass('sw.js: cache name equilibria-v9');
+  if (content.includes('equilibria-v10')) {
+    pass('sw.js: cache name equilibria-v10');
   } else {
-    fail('sw.js: missing cache name equilibria-v9');
+    fail('sw.js: missing cache name equilibria-v10');
   }
 
   if (content.includes("startsWith('equilibria-')") || content.includes('startsWith(CACHE_PREFIX)')) {

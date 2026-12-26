@@ -542,15 +542,16 @@ describe('Polish 7 and Version Sync', () => {
     assert.ok(html.includes('id="sensitivity-stale-note"'));
   });
 
-  test('version strings are synced at 9.0.0 / equilibria-v9', () => {
+  test('version strings are synced at 9.0.0 / equilibria-v10', () => {
     const html = readRepo('index.html');
     assert.ok(html.includes('Equilibria v9.0.0'));
     const pkg = JSON.parse(readRepo('package.json'));
     assert.equal(pkg.version, '9.0.0');
     const sw = readRepo('sw.js');
-    assert.ok(sw.includes('equilibria-v9'));
+    assert.ok(sw.includes('equilibria-v10'));
     assert.ok(!sw.includes('equilibria-v6'));
     assert.ok(!sw.includes('equilibria-v8'));
+    assert.ok(!sw.includes('equilibria-v9'));
     const exportJs = readRepo('src/engine/export.js');
     assert.ok(exportJs.includes("version: '9.0.0'"));
   });

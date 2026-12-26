@@ -191,8 +191,8 @@ describe('Zero Personal Details', () => {
 describe('Service Worker', () => {
   const swContent = readFileSync(join(ROOT, 'sw.js'), 'utf-8');
 
-  test('uses cache name equilibria-v9', () => {
-    assert.ok(swContent.includes('equilibria-v9'));
+  test('uses cache name equilibria-v10', () => {
+    assert.ok(swContent.includes('equilibria-v10'));
   });
 
   test('cleanup is prefix-scoped', () => {

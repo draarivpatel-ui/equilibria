@@ -47,7 +47,7 @@ Three contrasting real-world dynamical systems are implemented:
 - WCAG AA chart labels: every chart text label resolves through dedicated per-theme `--chart-label-*` tokens verified at >= 4.5:1 against the chart background in both themes (chart-contrast.js); raw series colors are used for lines and swatches only
 - WCAG 1.4.11 form-control borders: every interactive control boundary (selects, buttons, clickable demo cards, slider thumb) resolves through a dedicated `--control-border` token verified at >= 3.2:1 against all background surfaces in both themes, and mobile touch targets stay >= 44px tall at the 640px breakpoint
 - Sensitivity tab state separation (sensitivity-panel.js): the Decision tab's quick sensitivity payload and the full Sensitivity-tab analysis live in separate state fields, so slider moves mark the tab analysis stale (with a notice) instead of crashing the frontier Update button; re-running always uses the active merged parameters
-- Offline-first with service worker (equilibria-v9, prefix-scoped cleanup)
+- Offline-first with service worker (equilibria-v10, prefix-scoped cleanup)
 
 ## Quick Start
 
@@ -219,7 +219,7 @@ At defaults (`r_crit = 0.8211`), `r_crit` is the **network-total mass-balance th
 npm test
 ```
 
-Runs 488 tests via `node --test` (488/488 passing), plus 258 static checks via `npm run check` (258/258 passing, 0 warnings, 0 errors). Covering:
+Runs 510 tests via `node --test` (510/510 passing), plus 263 static checks via `npm run check` (263/263 passing, 0 warnings, 0 errors). Covering:
 
 - RK4 single-step exactness (polynomial, exponential, harmonic)
 - Convergence order verification (O(h^4))
@@ -295,7 +295,7 @@ All simulations are fully deterministic:
 
 ## AI Disclosure
 
-Claude Code, Codex, Gemini, and Mistral Vibe assisted with code architecture, implementation, test generation, and adversarial mathematical review under solo developer direction; the demo video uses synthesized narration. Every numerical solver, analytical identity, conservation residual, and policy comparison is implemented in deterministic local JavaScript and verified directly by the 488-test automated suite, 258 static compliance checks, and live browser checks.
+Claude Code, Codex, Gemini, and Mistral Vibe assisted with code architecture, implementation, test generation, and adversarial mathematical review under solo developer direction; the demo video uses synthesized narration. Every numerical solver, analytical identity, conservation residual, and policy comparison is implemented in deterministic local JavaScript and verified directly by the 510-test automated suite, 263 static compliance checks, and live browser checks.
 
 ## License
 

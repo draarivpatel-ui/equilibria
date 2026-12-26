@@ -105,13 +105,13 @@ Inspired by the GIL featured prompt: *"What happens to a bike-share station when
 
 - **High-contrast scientific UI:** Light/dark toggle, responsive SVG charts with viewBox.
 - **Zero external dependencies:** No CDNs, no external fonts, no unseeded Math.random.
-- **Offline-first:** Service worker with prefix-scoped cache cleanup (equilibria-v9).
+- **Offline-first:** Service worker with prefix-scoped cache cleanup (equilibria-v10).
 - **3-step Show me walkthrough:** Interactive spotlight tour of the bike-share decision, reservoir tipping point, and RK4 convergence validation. Closing the tour restores the visitor's exact slider overrides.
 - **WCAG AA chart labels:** Every chart text label resolves through dedicated per-theme tokens verified at >= 4.5:1 contrast against the chart background in both light and dark themes (raw series colors are used for lines and swatches only).
 - **WCAG 1.4.11 form-control borders:** Every interactive control boundary (selects, buttons, clickable demo cards, slider thumb) resolves through a dedicated `--control-border` token verified at >= 3.2:1 against all background surfaces in both themes, and mobile touch targets stay >= 44px tall at the 640px breakpoint.
 - **Honest edge-case copy:** Unstable queues (utilization >= 1) render "Unstable (utilization >= 1)" in the Key Metrics card, Markdown brief, and JSON export instead of Infinity; tied policies read "Tied: A and B (difference $0.00/day)"; flip transitions agree exactly across the verdict banner, Decision Card, summary, and exports.
 - **Reproducible exports:** CSV (with formula-injection escaping), JSON (with FNV-1a verification digest), and auto-generated Markdown Decision Evidence Brief.
-- **Comprehensive test suite:** 488 tests via node --test (488/488 passing), plus 258 static checks via npm run check (258/258 passing, 0 warnings, 0 errors).
+- **Comprehensive test suite:** 510 tests via node --test (510/510 passing), plus 263 static checks via npm run check (263/263 passing, 0 warnings, 0 errors).
 - **Automated compliance checks:** npm run check validates syntax, zero external URLs, zero unseeded Math.random, zero personal paths, zero em/en dashes, and more.
 
 ---
@@ -153,7 +153,7 @@ Inspired by the GIL featured prompt: *"What happens to a bike-share station when
 ## How to Run
 
 ```bash
-# Run the test suite (488 tests)
+# Run the test suite (510 tests)
 npm test
 
 # Run compliance checks
@@ -173,7 +173,7 @@ No build step. No npm install required. Zero dependencies.
 | File | Purpose |
 |------|---------|
 | index.html | Application shell with all tabs and panels |
-| sw.js | Service worker for offline-first caching (equilibria-v9) |
+| sw.js | Service worker for offline-first caching (equilibria-v10) |
 | src/engine/ode.js | RK4 integrator with adaptive step-halving |
 | src/engine/models.js | Three dynamical system models |
 | src/engine/sensitivity.js | Tornado, frontier, Monte Carlo, validation |
@@ -197,13 +197,14 @@ No build step. No npm install required. Zero dependencies.
 | tests/v7-accessibility-fixes.test.js | Control-border contrast, 44px mobile touch targets, v7 version sync |
 | tests/v9-release-fixes.test.js | Part B human-copy guards (no double-dollar, camelCase, arrows, residual on Decision view) |
 | tests/integration.test.js | End-to-end and compliance tests |
-| scripts/check.js | Compliance validation script (258 checks) |
+| tests/sw-contract.test.js | Service worker lifecycle and shared-origin contract tests |
+| scripts/check.js | Compliance validation script (263 checks) |
 
 ---
 
 ## AI Disclosure
 
-Claude Code, Codex, Gemini, and Mistral Vibe assisted with code architecture, implementation, test generation, and adversarial mathematical review under solo developer direction; the demo video uses synthesized narration. Every numerical solver, analytical identity, conservation residual, and policy comparison runs deterministically in local JavaScript and is verified directly by the 488-test automated suite, 258 static compliance checks, and live browser checks.
+Claude Code, Codex, Gemini, and Mistral Vibe assisted with code architecture, implementation, test generation, and adversarial mathematical review under solo developer direction; the demo video uses synthesized narration. Every numerical solver, analytical identity, conservation residual, and policy comparison runs deterministically in local JavaScript and is verified directly by the 510-test automated suite, 263 static compliance checks, and live browser checks.
 
 ---
 
