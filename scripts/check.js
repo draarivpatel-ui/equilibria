@@ -229,6 +229,8 @@ check('Required Files', () => {
     'src/engine/export.js',
     'src/ui/app.js',
     'src/ui/charts.js',
+    'src/ui/verdict.js',
+    'src/ui/walkthrough.js',
     'src/ui/styles.css',
   ];
   for (const file of required) {
@@ -252,10 +254,10 @@ check('Service Worker', () => {
   }
   const content = readFileSync(path, 'utf-8');
 
-  if (content.includes('equilibria-v3')) {
-    pass('sw.js: cache name equilibria-v3');
+  if (content.includes('equilibria-v4')) {
+    pass('sw.js: cache name equilibria-v4');
   } else {
-    fail('sw.js: missing cache name equilibria-v3');
+    fail('sw.js: missing cache name equilibria-v4');
   }
 
   if (content.includes("startsWith('equilibria-')") || content.includes('startsWith(CACHE_PREFIX)')) {
@@ -270,6 +272,37 @@ check('Service Worker', () => {
     pass('sw.js: has install/activate/fetch listeners');
   } else {
     fail('sw.js: missing event listeners');
+  }
+});
+
+// ============================================================================
+// 9b. SERVICE WORKER PRECACHE PATHS EXIST
+// ============================================================================
+
+check('Service Worker Precache Paths', () => {
+  const path = join(ROOT, 'sw.js');
+  if (!existsSync(path)) {
+    fail('sw.js: not found');
+    return;
+  }
+  const content = readFileSync(path, 'utf-8');
+  const arrayMatch = content.match(/PRECACHE_URLS\s*=\s*\[([\s\S]*?)\];/);
+  if (!arrayMatch) {
+    fail('sw.js: PRECACHE_URLS array not found');
+    return;
+  }
+  const entries = [...arrayMatch[1].matchAll(/'([^']+)'/g)].map((m) => m[1]);
+  if (entries.length === 0) {
+    fail('sw.js: PRECACHE_URLS is empty');
+    return;
+  }
+  for (const entry of entries) {
+    const rel = entry === './' ? 'index.html' : entry.replace(/^\.\//, '');
+    if (existsSync(join(ROOT, rel))) {
+      pass(`precache path exists: ${entry}`);
+    } else {
+      fail(`precache path missing on disk: ${entry}`);
+    }
   }
 });
 
@@ -329,6 +362,191 @@ check('AI Disclosure', () => {
     } else {
       fail(`${doc}: AI disclosure missing`);
     }
+  }
+});
+
+// ============================================================================
+// 12. ZERO EM/EN DASHES IN ALL SOURCE FILES
+// ============================================================================
+
+check('Zero Em/En Dashes Everywhere', () => {
+  const files = collectFiles(ROOT, ['.js', '.mjs', '.html', '.css', '.md', '.json']);
+  for (const file of files) {
+    const relative = file.replace(ROOT + '/', '');
+    const content = readFileSync(file, 'utf-8');
+    const hasEmDash = content.includes('\u2014');
+    const hasEnDash = content.includes('\u2013');
+    if (hasEmDash || hasEnDash) {
+      fail(`${relative}: contains ${hasEmDash ? 'em dash' : ''}${hasEmDash && hasEnDash ? ' and ' : ''}${hasEnDash ? 'en dash' : ''}`);
+    } else {
+      pass(`${relative}: clean`);
+    }
+  }
+});
+
+// ============================================================================
+// 13. WCAG AA CONTRAST IN BOTH THEMES
+// ============================================================================
+
+function hexLuminance(hex) {
+  const c = hex.replace('#', '');
+  const rgb = [0, 2, 4]
+    .map((i) => parseInt(c.substr(i, 2), 16) / 255)
+    .map((v) => (v <= 0.03928 ? v / 12.92 : Math.pow((v + 0.055) / 1.055, 2.4)));
+  return 0.2126 * rgb[0] + 0.7152 * rgb[1] + 0.0722 * rgb[2];
+}
+
+function contrastRatio(a, b) {
+  const l1 = hexLuminance(a);
+  const l2 = hexLuminance(b);
+  const hi = Math.max(l1, l2);
+  const lo = Math.min(l1, l2);
+  return (hi + 0.05) / (lo + 0.05);
+}
+
+function parseThemeVars(css, selectorRegex) {
+  const match = css.match(selectorRegex);
+  if (!match) return null;
+  const vars = {};
+  const varRegex = /--([a-z0-9-]+)\s*:\s*(#[0-9a-fA-F]{6})/g;
+  let m;
+  while ((m = varRegex.exec(match[1])) !== null) {
+    vars[m[1]] = m[2];
+  }
+  return vars;
+}
+
+check('WCAG AA Contrast', () => {
+  const cssPath = join(ROOT, 'src/ui/styles.css');
+  if (!existsSync(cssPath)) {
+    fail('styles.css: not found');
+    return;
+  }
+  const css = readFileSync(cssPath, 'utf-8');
+  const themes = [
+    { name: 'dark', vars: parseThemeVars(css, /:root\s*\{([\s\S]*?)\}/) },
+    { name: 'light', vars: parseThemeVars(css, /\[data-theme="light"\]\s*\{([\s\S]*?)\}/) },
+  ];
+
+  // Text pairs must meet 4.5:1; graphical objects must meet 3:1.
+  const textPairs = [
+    ['text-primary', 'bg-primary'],
+    ['text-primary', 'bg-secondary'],
+    ['text-primary', 'bg-tertiary'],
+    ['text-secondary', 'bg-primary'],
+    ['text-secondary', 'bg-secondary'],
+    ['text-secondary', 'bg-tertiary'],
+    ['text-muted', 'bg-primary'],
+    ['text-muted', 'bg-secondary'],
+    ['accent', 'bg-primary'],
+    ['accent', 'bg-secondary'],
+    ['accent-light', 'bg-secondary'],
+    ['accent-light', 'bg-tertiary'],
+    ['success', 'bg-primary'],
+    ['success', 'bg-secondary'],
+    ['success', 'bg-tertiary'],
+    ['warning', 'bg-secondary'],
+    ['warning', 'bg-tertiary'],
+    ['danger', 'bg-primary'],
+    ['danger', 'bg-secondary'],
+    ['danger', 'bg-tertiary'],
+  ];
+  const graphicPairs = [
+    ['chart-axis', 'bg-tertiary'],
+  ];
+
+  for (const theme of themes) {
+    if (!theme.vars) {
+      fail(`styles.css: ${theme.name} theme variables not found`);
+      continue;
+    }
+    for (const [fg, bg] of textPairs) {
+      const fgVal = theme.vars[fg];
+      const bgVal = theme.vars[bg];
+      if (!fgVal || !bgVal) {
+        fail(`${theme.name}: missing variable --${fg} or --${bg}`);
+        continue;
+      }
+      const ratio = contrastRatio(fgVal, bgVal);
+      if (ratio >= 4.5) {
+        pass(`${theme.name}: --${fg} on --${bg} = ${ratio.toFixed(2)}:1 (AA)`);
+      } else {
+        fail(`${theme.name}: --${fg} on --${bg} = ${ratio.toFixed(2)}:1 (below AA 4.5:1)`);
+      }
+    }
+    for (const [fg, bg] of graphicPairs) {
+      const fgVal = theme.vars[fg];
+      const bgVal = theme.vars[bg];
+      if (!fgVal || !bgVal) {
+        fail(`${theme.name}: missing variable --${fg} or --${bg}`);
+        continue;
+      }
+      const ratio = contrastRatio(fgVal, bgVal);
+      if (ratio >= 3.0) {
+        pass(`${theme.name}: --${fg} on --${bg} = ${ratio.toFixed(2)}:1 (graphic 3:1)`);
+      } else {
+        fail(`${theme.name}: --${fg} on --${bg} = ${ratio.toFixed(2)}:1 (below 3:1)`);
+      }
+    }
+    // White text on solid accent backgrounds (buttons, badges).
+    for (const solidVar of ['accent-solid', 'accent-solid-hover']) {
+      const solidVal = theme.vars[solidVar];
+      if (!solidVal) {
+        fail(`${theme.name}: missing variable --${solidVar}`);
+        continue;
+      }
+      const ratio = contrastRatio('#ffffff', solidVal);
+      if (ratio >= 4.5) {
+        pass(`${theme.name}: white on --${solidVar} = ${ratio.toFixed(2)}:1 (AA)`);
+      } else {
+        fail(`${theme.name}: white on --${solidVar} = ${ratio.toFixed(2)}:1 (below AA 4.5:1)`);
+      }
+    }
+  }
+});
+
+// ============================================================================
+// 14. FIRST-10-SECONDS UX STRUCTURE
+// ============================================================================
+
+check('First-10-Seconds UX', () => {
+  const indexPath = join(ROOT, 'index.html');
+  if (!existsSync(indexPath)) {
+    fail('index.html: not found');
+    return;
+  }
+  const content = readFileSync(indexPath, 'utf-8');
+
+  if (content.includes('id="verdict-banner"')) {
+    pass('index.html: verdict banner present');
+  } else {
+    fail('index.html: missing verdict banner');
+  }
+
+  if (content.includes('id="show-me-btn"')) {
+    pass('index.html: Show me walkthrough button present');
+  } else {
+    fail('index.html: missing Show me button');
+  }
+
+  const cardMatch = content.match(/id="decision-card"\s+class="([^"]*)"/);
+  if (cardMatch && !cardMatch[1].split(/\s+/).includes('hidden')) {
+    pass('index.html: decision card is never hidden on first paint');
+  } else {
+    fail('index.html: decision card starts hidden');
+  }
+
+  if (/class="[^"]*(eyebrow|kicker|tagline)/i.test(content)) {
+    fail('index.html: eyebrow kicker or tagline class found');
+  } else {
+    pass('index.html: no eyebrow kicker or tagline classes');
+  }
+
+  const logoMatch = content.match(/<div class="logo">([\s\S]*?)<\/div>\s*<\/div>/);
+  if (logoMatch && !/<p[\s>]/.test(logoMatch[1]) && (logoMatch[1].match(/<h1>/g) || []).length === 1) {
+    pass('index.html: h1 Equilibria stands alone with no subtitle');
+  } else {
+    fail('index.html: h1 has a tagline or helper subtitle');
   }
 });
 

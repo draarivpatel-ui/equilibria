@@ -36,6 +36,9 @@ import {
   renderConvergenceChart,
 } from './charts.js';
 
+import { buildVerdict } from './verdict.js';
+import { createWalkthrough } from './walkthrough.js';
+
 // ============================================================================
 // STATE
 // ============================================================================
@@ -139,20 +142,27 @@ function toggleTheme() {
 // TAB NAVIGATION
 // ============================================================================
 
-function initTabs() {
-  const tabBtns = document.querySelectorAll('.tab-btn');
-  tabBtns.forEach(btn => {
-    btn.addEventListener('click', () => {
-      const tabId = btn.dataset.tab;
-      tabBtns.forEach(b => {
-        b.classList.toggle('active', b === btn);
-        b.setAttribute('aria-selected', b === btn ? 'true' : 'false');
-      });
-      document.querySelectorAll('.tab-panel').forEach(panel => {
-        panel.classList.toggle('active', panel.id === `tab-${tabId}`);
-      });
-    });
+function showTab(tabId) {
+  document.querySelectorAll('.tab-btn').forEach(b => {
+    const on = b.dataset.tab === tabId;
+    b.classList.toggle('active', on);
+    b.setAttribute('aria-selected', on ? 'true' : 'false');
   });
+  document.querySelectorAll('.tab-panel').forEach(panel => {
+    panel.classList.toggle('active', panel.id === `tab-${tabId}`);
+  });
+}
+
+function initTabs() {
+  document.querySelectorAll('.tab-btn').forEach(btn => {
+    btn.addEventListener('click', () => showTab(btn.dataset.tab));
+  });
+}
+
+function loadScenario(modelId) {
+  document.getElementById('scenario-select').value = modelId;
+  showTab('decision');
+  runSimulation();
 }
 
 // ============================================================================
@@ -169,6 +179,7 @@ function runSimulation() {
   state.sensitivityResult = runQuickSensitivity(modelId);
 
   renderDecisionCard();
+  renderVerdictBanner();
   renderHeroEvidenceChart();
   renderPolicyTable();
   renderTrajectoryChart();
@@ -314,6 +325,13 @@ function renderDecisionCard() {
     summaryText += ` Nearest flip when ${formatted.text} (${detailParts})${formatted.verifiedStr}.`;
   }
   summary.textContent = summaryText;
+}
+
+function renderVerdictBanner() {
+  const banner = document.getElementById('verdict-banner');
+  if (!banner) return;
+  const text = buildVerdict(state.modelResult, state.sensitivityResult, MODEL_META[state.currentModel]);
+  banner.textContent = text || '';
 }
 
 function renderHeroEvidenceChart() {
@@ -1037,6 +1055,25 @@ function registerServiceWorker() {
 }
 
 // ============================================================================
+// GUIDED WALKTHROUGH
+// ============================================================================
+
+let walkthrough = null;
+
+function initWalkthrough() {
+  const btn = document.getElementById('show-me-btn');
+  if (!btn) return;
+  walkthrough = createWalkthrough({
+    getState: () => state,
+    showTab,
+    loadScenario,
+    runValidation,
+    verdictSentence: () => buildVerdict(state.modelResult, state.sensitivityResult, MODEL_META[state.currentModel]),
+  });
+  btn.addEventListener('click', () => walkthrough.start());
+}
+
+// ============================================================================
 // INIT
 // ============================================================================
 
@@ -1044,6 +1081,7 @@ function init() {
   initTheme();
   initTabs();
   initExport();
+  initWalkthrough();
 
   document.getElementById('theme-toggle').addEventListener('click', toggleTheme);
   document.getElementById('run-simulation').addEventListener('click', runSimulation);
@@ -1054,11 +1092,7 @@ function init() {
   // Model card load buttons
   document.querySelectorAll('.load-model').forEach(btn => {
     btn.addEventListener('click', () => {
-      const modelId = btn.dataset.model;
-      document.getElementById('scenario-select').value = modelId;
-      // Switch to decision tab
-      document.querySelector('.tab-btn[data-tab="decision"]').click();
-      runSimulation();
+      loadScenario(btn.dataset.model);
     });
   });
 
@@ -1072,8 +1106,14 @@ function init() {
 
   registerServiceWorker();
 
-  // Auto-run first simulation
+  // Auto-run first simulation so the decision card is live on first paint
   runSimulation();
 }
 
-document.addEventListener('DOMContentLoaded', init);
+// Module scripts execute after the document is parsed, so init can run
+// immediately instead of waiting for DOMContentLoaded.
+if (document.readyState === 'loading') {
+  document.addEventListener('DOMContentLoaded', init);
+} else {
+  init();
+}

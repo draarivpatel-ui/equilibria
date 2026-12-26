@@ -22,6 +22,7 @@
         </div>
       </div>
       <div class="header-actions">
+        <button id="show-me-btn" class="btn btn-primary" type="button" title="Run a guided live walkthrough">Show me</button>
         <button id="theme-toggle" class="btn btn-icon" aria-label="Toggle theme" title="Toggle light/dark theme">
           <svg class="icon-sun" viewBox="0 0 24 24" width="20" height="20" fill="none" stroke="currentColor" stroke-width="2">
             <circle cx="12" cy="12" r="5"/>
@@ -47,6 +48,8 @@
   <main class="app-main">
     <!-- Decision Tab -->
     <section id="tab-decision" class="tab-panel active" role="tabpanel">
+      <div id="verdict-banner" class="verdict-banner" role="status" aria-live="polite"></div>
+
       <div class="scenario-selector">
         <label for="scenario-select">Scenario:</label>
         <select id="scenario-select">
@@ -57,7 +60,7 @@
         <button id="run-simulation" class="btn btn-primary">Run Simulation</button>
       </div>
 
-      <div id="decision-card" class="decision-card hidden">
+      <div id="decision-card" class="decision-card">
         <div class="decision-card-header">
           <h2>Decision Card</h2>
           <span id="decision-model-name" class="badge"></span>
@@ -65,19 +68,19 @@
         <div class="decision-grid">
           <div class="decision-item">
             <span class="decision-label">Recommended Policy</span>
-            <span id="decision-policy" class="decision-value highlight">-</span>
+            <span id="decision-policy" class="decision-value highlight"></span>
           </div>
           <div class="decision-item">
             <span class="decision-label">Expected Net Benefit</span>
-            <span id="decision-benefit" class="decision-value">-</span>
+            <span id="decision-benefit" class="decision-value"></span>
           </div>
           <div class="decision-item">
             <span class="decision-label">Decision Stability</span>
-            <span id="decision-stability" class="decision-value">-</span>
+            <span id="decision-stability" class="decision-value"></span>
           </div>
           <div class="decision-item">
             <span class="decision-label">Flip Thresholds</span>
-            <div id="decision-flip" class="decision-value flip-detail">-</div>
+            <div id="decision-flip" class="decision-value flip-detail"></div>
           </div>
         </div>
         <div id="decision-summary" class="decision-summary"></div>
