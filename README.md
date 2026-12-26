@@ -2,6 +2,10 @@
 
 Zero-dependency, offline-first mathematical modeling and decision analysis for the Global Mathematical Modeling & Innovation Challenge (GIL).
 
+**Live Demo:** https://aariv.xyz/equilibria/
+**Repository:** https://github.com/draarivpatel-ui/equilibria
+**Video Walkthrough:** https://youtu.be/MZSFyKz0GSA
+
 ## Overview
 
 Equilibria is a flagship mathematical modeling web application that embodies the GIL track "Mathematical Systems & Simulation": **Model. Test. Decide.** It builds working mathematical models, tests their assumptions against analytical solutions, and shows what decision the evidence supports. It also answers the critical follow-up question: **What would change your recommendation?**
@@ -37,8 +41,8 @@ Three contrasting real-world dynamical systems are implemented:
 - Explicit monetary units everywhere (`$/day` for Bike-Share and ER Surge, `$/year` for Reservoir)
 - Zero external URLs, zero CDNs, zero external fonts
 - Responsive SVG charts with viewBox (no canvas, no Retina bugs)
-- Interactive 5-step Guided Demo dock
-- Offline-first with service worker (equilibria-v3, prefix-scoped cleanup)
+- Interactive 3-step "Show me" spotlight walkthrough (walkthrough.js) covering the bike-share decision, reservoir tipping point, and RK4 convergence validation
+- Offline-first with service worker (equilibria-v4, prefix-scoped cleanup)
 
 ## Quick Start
 
@@ -81,12 +85,15 @@ equilibria-mathmodel/
 │   └── ui/
 │       ├── app.js          # Main application controller
 │       ├── charts.js       # SVG chart library
+│       ├── verdict.js      # One-sentence verdict banner builder
+│       ├── walkthrough.js  # 3-step "Show me" spotlight walkthrough
 │       └── styles.css      # Light/dark theme styles
 ├── tests/
 │   ├── ode.test.js         # RK4, convergence, adaptive tests
 │   ├── models.test.js      # Model correctness tests
 │   ├── sensitivity.test.js # Sensitivity and validation tests
 │   ├── export.test.js      # Export format tests
+│   ├── verdict.test.js     # Verdict banner and UX shell tests
 │   └── integration.test.js # End-to-end and compliance tests
 └── scripts/
     └── check.js            # Validation script (npm run check)
@@ -199,7 +206,7 @@ At defaults (`r_crit = 0.8211`), when `returnRate < r_crit`, network-wide steady
 npm test
 ```
 
-Runs 150+ tests via `node --test` covering:
+Runs 382 tests via `node --test` (382/382 passing), plus 186 static checks via `npm run check` (186/186 passing). Covering:
 
 - RK4 single-step exactness (polynomial, exponential, harmonic)
 - Convergence order verification (O(h^4))
@@ -264,7 +271,7 @@ All simulations are fully deterministic:
 
 ## AI Disclosure
 
-This project was developed with AI coding assistance from Mistral Vibe and Gemini. All numerical algorithms, analytical validations, and test suites were verified through deterministic automated testing. The AI assistant contributed to code structure, implementation, and test coverage. All mathematical results are computed by the deterministic JavaScript engine and verified against closed-form analytical solutions.
+This project was developed with AI coding assistance. All numerical algorithms, analytical validations, and test suites were verified through deterministic automated testing. The AI assistant contributed to code structure, implementation, and test coverage. All mathematical results are computed by the deterministic JavaScript engine and verified against closed-form analytical solutions.
 
 ## License
 

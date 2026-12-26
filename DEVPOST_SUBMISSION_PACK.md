@@ -3,6 +3,9 @@
 **Competition:** Global Mathematical Modeling & Innovation Challenge (GIL)
 **Track:** Mathematical Systems & Simulation
 **Tagline:** Model. Test. Decide.
+**Live Demo:** https://aariv.xyz/equilibria/
+**Repository:** https://github.com/draarivpatel-ui/equilibria
+**Video Walkthrough:** https://youtu.be/MZSFyKz0GSA
 
 ---
 
@@ -99,10 +102,10 @@ Inspired by the GIL featured prompt: *"What happens to a bike-share station when
 
 - **High-contrast scientific UI:** Light/dark toggle, responsive SVG charts with viewBox.
 - **Zero external dependencies:** No CDNs, no external fonts, no unseeded Math.random.
-- **Offline-first:** Service worker with prefix-scoped cache cleanup (equilibria-v3).
-- **Guided 5-step demo:** Interactive walkthrough dock.
+- **Offline-first:** Service worker with prefix-scoped cache cleanup (equilibria-v4).
+- **3-step Show me walkthrough:** Interactive spotlight tour of the bike-share decision, reservoir tipping point, and RK4 convergence validation.
 - **Reproducible exports:** CSV (with formula-injection escaping), JSON (with FNV-1a verification digest), and auto-generated Markdown Decision Evidence Brief.
-- **Comprehensive test suite:** 150+ tests via node --test.
+- **Comprehensive test suite:** 382 tests via node --test (382/382 passing), plus 186 static checks via npm run check.
 - **Automated compliance checks:** npm run check validates syntax, zero external URLs, zero unseeded Math.random, zero personal paths, zero em/en dashes, and more.
 
 ---
@@ -144,7 +147,7 @@ Inspired by the GIL featured prompt: *"What happens to a bike-share station when
 ## How to Run
 
 ```bash
-# Run the test suite (150+ tests)
+# Run the test suite (382 tests)
 npm test
 
 # Run compliance checks
@@ -164,22 +167,29 @@ No build step. No npm install required. Zero dependencies.
 | File | Purpose |
 |------|---------|
 | index.html | Application shell with all tabs and panels |
-| sw.js | Service worker for offline-first caching |
+| sw.js | Service worker for offline-first caching (equilibria-v4) |
 | src/engine/ode.js | RK4 integrator with adaptive step-halving |
 | src/engine/models.js | Three dynamical system models |
 | src/engine/sensitivity.js | Tornado, frontier, Monte Carlo, validation |
 | src/engine/export.js | CSV, JSON, Markdown export |
 | src/ui/app.js | Main application controller |
 | src/ui/charts.js | SVG chart library (line, tornado, heatmap, band) |
+| src/ui/verdict.js | One-sentence verdict banner builder |
+| src/ui/walkthrough.js | 3-step Show me spotlight walkthrough |
 | src/ui/styles.css | Light/dark theme styles |
-| tests/*.test.js | 150+ test suite |
-| scripts/check.js | Compliance validation script |
+| tests/ode.test.js | RK4, convergence, adaptive tests |
+| tests/models.test.js | Model correctness tests |
+| tests/sensitivity.test.js | Sensitivity and validation tests |
+| tests/export.test.js | Export format tests |
+| tests/verdict.test.js | Verdict banner and UX shell tests |
+| tests/integration.test.js | End-to-end and compliance tests |
+| scripts/check.js | Compliance validation script (186 checks) |
 
 ---
 
 ## AI Disclosure
 
-This project was developed with AI coding assistance from Mistral Vibe and Gemini. The AI assistant contributed to code architecture, implementation, test suite development, and documentation. All numerical algorithms are implemented in deterministic JavaScript and verified through automated testing against closed-form analytical solutions. The convergence order, Erlang-C identities, bifurcation thresholds, and conservation invariants are all machine-verified. No AI-generated numerical results are presented without deterministic computational verification.
+This project was developed with AI coding assistance. The AI assistant contributed to code architecture, implementation, test suite development, and documentation. All numerical algorithms are implemented in deterministic JavaScript and verified through automated testing against closed-form analytical solutions. The convergence order, Erlang-C identities, bifurcation thresholds, and conservation invariants are all machine-verified. No AI-generated numerical results are presented without deterministic computational verification.
 
 ---
 
@@ -191,5 +201,7 @@ MIT License. Copyright (c) 2026 draarivpatel-ui.
 
 ## Contact
 
-Project repository: equilibria-mathmodel
+Live Demo: https://aariv.xyz/equilibria/
+Project repository: https://github.com/draarivpatel-ui/equilibria
+Video Walkthrough: https://youtu.be/MZSFyKz0GSA
 Developer: draarivpatel-ui
