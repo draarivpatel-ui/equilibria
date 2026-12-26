@@ -437,13 +437,16 @@ export function computeBikeSharePolicies(params) {
 }
 
 /**
- * Select the best policy by net benefit (with tiny tie tolerance favoring
- * lower-index baseline policy on exact numerical ties).
+ * Select the best policy by net benefit (with relative tie tolerance favoring
+ * lower-index baseline policy on numerical ties). Uses a relative tolerance
+ * scaled to the magnitude of the best value so large-dollar comparisons
+ * are not decided by floating-point ULP noise.
  */
 export function selectBestPolicy(policies) {
   let best = policies[0];
   for (const p of policies) {
-    if (p.netBenefit > best.netBenefit + 1e-9) best = p;
+    const tol = 1e-9 * Math.max(1, Math.abs(best.netBenefit), Math.abs(p.netBenefit));
+    if (p.netBenefit > best.netBenefit + tol) best = p;
   }
   return best;
 }
@@ -745,6 +748,7 @@ export const RESERVOIR_DEFAULTS = {
   rationingCostPerDay: 2000, // economic cost of rationing per day
   rationingCut: 0.4,         // fraction of withdrawal cut during rationing
   rationingTriggerLevel: 0.4, // fraction of max storage that triggers rationing
+  rationingSmoothWidth: 0.02, // logistic transition width as fraction of maxStorage (C-infinity smooth trigger)
   recyclingCut: 0.2,         // permanent efficiency reduction from recycling
   recyclingDailyCost: 150.0, // $ per day infrastructure operating cost
 };
@@ -755,6 +759,52 @@ export const RESERVOIR_DEFAULTS = {
 export function reservoirFloorFactor(S, kFloor) {
   if (S <= 0) return 0;
   return S / (S + kFloor);
+}
+
+/**
+ * Smooth C-infinity logistic rationing factor.
+ * Transitions withdrawal multiplier from 1.0 (well above trigger) to
+ * (1 - rationingCut) (well below trigger) across a smooth width centered
+ * at trigger = rationingTriggerLevel * maxStorage.
+ *
+ *   rationFactor(S) = (1 - cut) + cut / (1 + exp(-(S - trigger) / width))
+ *
+ * Properties:
+ *   S >> trigger:  factor -> 1.0          (no rationing)
+ *   S = trigger:   factor -> 1 - cut/2    (half rationing)
+ *   S << trigger:  factor -> 1 - cut      (full rationing)
+ * C-infinity smooth: all derivatives continuous, zero chattering under RK4.
+ */
+export function reservoirRationFactor(S, params) {
+  const p = { ...RESERVOIR_DEFAULTS, ...params };
+  if (!p.rationingEnabled) return 1.0;
+  const trigger = p.rationingTriggerLevel * p.maxStorage;
+  const width = Math.max(1e-12, p.rationingSmoothWidth * p.maxStorage);
+  const cut = Math.max(0, Math.min(1, p.rationingCut));
+  const x = (S - trigger) / width;
+  // Clamp x to avoid overflow in exp for extreme values
+  const clampedX = Math.max(-500, Math.min(500, x));
+  return (1 - cut) + cut / (1 + Math.exp(-clampedX));
+}
+
+/**
+ * Smooth C-infinity drought-severity indicator for daysBelowRationing metric.
+ * Returns fraction in [0, 1]: ~1 when S is well below the rationing threshold,
+ * ~0 when S is well above, with a smooth logistic transition centered at
+ * threshold = rationingThreshold * maxStorage.
+ *
+ *   belowFraction(S) = 1 / (1 + exp((S - threshold) / width))
+ *
+ * Using this instead of a hard `S < threshold` check eliminates discrete
+ * jumps in the daysBelowRationing metric as parameters vary smoothly.
+ */
+export function reservoirBelowThresholdFraction(S, params) {
+  const p = { ...RESERVOIR_DEFAULTS, ...params };
+  const threshold = p.rationingThreshold * p.maxStorage;
+  const width = Math.max(1e-12, p.rationingSmoothWidth * p.maxStorage);
+  const x = (S - threshold) / width;
+  const clampedX = Math.max(-500, Math.min(500, x));
+  return 1 / (1 + Math.exp(clampedX));
 }
 
 /**
@@ -773,11 +823,8 @@ export function reservoirDerivative(t, y, params) {
   // Smooth zero-floor factor
   const floor = reservoirFloorFactor(S, p.kFloor);
 
-  // Withdrawal with smooth zero-floor (and optional state-dependent rationing)
-  let withdrawalRate = p.baseWithdrawal;
-  if (p.rationingEnabled && S < p.rationingTriggerLevel * p.maxStorage) {
-    withdrawalRate = p.baseWithdrawal * (1 - p.rationingCut);
-  }
+  // Withdrawal with smooth zero-floor and C-infinity logistic rationing trigger
+  let withdrawalRate = p.baseWithdrawal * reservoirRationFactor(S, p);
   if (p.recyclingEnabled) {
     withdrawalRate = withdrawalRate * (1 - p.recyclingCut);
   }
@@ -984,14 +1031,12 @@ export function runReservoirSimulation(params = {}) {
     if (S < minStorage) minStorage = S;
     if (S > maxStorage) maxStorage = S;
     totalStorage += S * dtK;
-    if (S < p.rationingThreshold * p.maxStorage) daysBelowRationing += dtK;
+    // Smooth drought-severity accumulation (C-infinity, no discrete jumps)
+    daysBelowRationing += reservoirBelowThresholdFraction(S, p) * dtK;
 
-    // Actual withdrawal (with zero-floor)
+    // Actual withdrawal (with zero-floor and smooth logistic rationing)
     const floor = reservoirFloorFactor(S, p.kFloor);
-    let wRate = p.baseWithdrawal;
-    if (p.rationingEnabled && S < p.rationingTriggerLevel * p.maxStorage) {
-      wRate = p.baseWithdrawal * (1 - p.rationingCut);
-    }
+    let wRate = p.baseWithdrawal * reservoirRationFactor(S, p);
     if (p.recyclingEnabled) {
       wRate = wRate * (1 - p.recyclingCut);
     }
@@ -1100,7 +1145,7 @@ export function computeReservoirPolicies(params) {
     {
       id: 'trigger-based-rationing',
       name: 'Trigger-Based Rationing',
-      description: `Cut withdrawal by ${Math.round(p.rationingCut * 100)}% when storage drops below ${Math.round(p.rationingTriggerLevel * 100)}% capacity.`,
+      description: `Smoothly cut withdrawal by up to ${Math.round(p.rationingCut * 100)}% as storage approaches ${Math.round(p.rationingTriggerLevel * 100)}% capacity (C-infinity logistic trigger).`,
       netBenefit: rationing.metrics.netValue,
       cost: rationing.metrics.daysBelowRationing * p.rationingCostPerDay,
       units: '$/year',

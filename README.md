@@ -10,7 +10,7 @@ Three contrasting real-world dynamical systems are implemented:
 
 1. **Urban Bike-Share Rebalancing & Station Collapse Prevention**: Coupled heterogeneous 5-station nonlinear ODE with an origin-destination rider transfer matrix, smooth physical availability factors, explicit rebalancing transfers, and an exact coupled critical return-rate threshold (`r_crit = 0.8211`) with non-vacuous policy flips across `returnRate` in `[0.3, 1.2]` (`$/day`).
 2. **Hospital ER Triage Queue Under Surge**: M/M/c Erlang-C steady-state validation (baseline `rho = 0.75 < 1`) with transient fluid ODE surge trajectory (`lambda_surge = 9.6/hr > capacity = 8.0/hr`) and three-regime re-simulated policy comparison (`Status Quo -> Divert Non-Emergency -> Hire Extra Staff` on a unified `-(waitCost + policyCost)` `$/day` basis).
-3. **Watershed Reservoir Drought Tipping Point**: Nonlinear storage-area evaporation ODE with smooth zero-floor protection, exact unforced analytical equilibrium (`seasonalAmplitude = 0`, 5000-day steady state), separate 365-day seasonal transient deviation reporting, and critical depletion/rationing thresholds (`$/year`).
+3. **Watershed Reservoir Drought Tipping Point**: Nonlinear storage-area evaporation ODE with smooth zero-floor protection, C-infinity logistic drought rationing trigger (zero chattering under fixed-step RK4), exact unforced analytical equilibrium (`seasonalAmplitude = 0`, 5000-day steady state), separate 365-day seasonal transient deviation reporting, and critical depletion/rationing thresholds (`$/year`).
 
 ## Features
 
@@ -38,7 +38,7 @@ Three contrasting real-world dynamical systems are implemented:
 - Zero external URLs, zero CDNs, zero external fonts
 - Responsive SVG charts with viewBox (no canvas, no Retina bugs)
 - Interactive 5-step Guided Demo dock
-- Offline-first with service worker (equilibria-v2, prefix-scoped cleanup)
+- Offline-first with service worker (equilibria-v3, prefix-scoped cleanup)
 
 ## Quick Start
 
@@ -127,8 +127,29 @@ For the power-law evaporation model E(S) = e0 * (S/S_max)^alpha with smooth zero
 
 ```
 dS/dt = I(t) - W(S) - E(S)
-W(S) = baseWithdrawal * S/(S + kFloor)       (smooth zero-floor)
+W(S) = baseWithdrawal * rationFactor(S) * S/(S + kFloor)       (smooth zero-floor)
 E(S) = e0 * (S/S_max)^alpha * S/(S + kFloor)
+```
+
+C-infinity logistic drought rationing trigger (zero chattering under fixed-step RK4):
+
+```
+rationFactor(S) = (1 - cut) + cut / (1 + exp(-(S - trigger) / width))
+trigger = rationingTriggerLevel * S_max     (default 0.4 * 1000 = 400 AF)
+width   = rationingSmoothWidth * S_max      (default 0.02 * 1000 = 20 AF)
+cut     = rationingCut                       (default 0.4)
+
+Properties:
+  S >> trigger:  rationFactor -> 1.0          (no rationing)
+  S = trigger:   rationFactor -> 1 - cut/2    (half rationing, 0.8)
+  S << trigger:  rationFactor -> 1 - cut      (full rationing, 0.6)
+```
+
+The smooth drought-severity indicator for the `daysBelowRationing` metric uses the same logistic form centered at `rationingThreshold * S_max` (default 300 AF), eliminating discrete jumps as parameters vary:
+
+```
+belowFraction(S) = 1 / (1 + exp((S - threshold) / width))
+daysBelowRationing = integral of belowFraction(S(t)) dt
 ```
 
 Exact analytical steady-state equilibrium (constant mean inflow I_mean):
@@ -190,6 +211,7 @@ Runs 150+ tests via `node --test` covering:
 - Bike-share departure non-zero and r_crit drain regression tests
 - ER surge peakQueue > 0 and avgWaitMinutes > 0 regression tests
 - Reservoir minStorage >= 0 under extreme drought regression tests
+- Reservoir smooth trigger continuity: zero chattering jumps across W in [25, 45], resolution-independent flip count (steps=80 vs steps=240), C-infinity logistic ration factor verification
 - RK4 vs analytical equilibrium match under unforced steady state (`seasonalAmplitude = 0`, 5000 days: `< 1e-4`, measured `~3.33e-6 AF`)
 - Mass balance residual `~1.02e-12` (`<= 2e-12`, RK4 augmented state)
 - Inter-station coupling perturbation test and heterogeneous 5-station trajectories

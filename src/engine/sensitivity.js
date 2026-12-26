@@ -392,12 +392,20 @@ export function findFlipThreshold(modelFn, baseParams, param, low, high, tol = 1
     }
   }
 
-  // Enrich flips with policy names, baseline dollar margin at stake, and indifference check
+  // Enrich flips with policy names, baseline dollar margin at stake, and indifference check.
+  // Guard against discontinuities: a genuine flip point must have near-zero indifference
+  // residual within a relative tolerance. Discontinuous jumps (e.g. from bang-bang control
+  // chattering) are flagged with verifiedContinuous: false.
   const flips = rawFlips.map((f) => {
     const atFlip = evalAt(f.value);
     const pFrom = (atFlip.policies ?? []).find(p => p.id === f.fromPolicy);
     const pTo = (atFlip.policies ?? []).find(p => p.id === f.toPolicy);
-    const indifferenceResidual = (pFrom && pTo) ? Math.abs(pFrom.netBenefit - pTo.netBenefit) : 0;
+    const valA = pFrom ? pFrom.netBenefit : 0;
+    const valB = pTo ? pTo.netBenefit : 0;
+    const indifferenceResidual = (pFrom && pTo) ? Math.abs(valA - valB) : 0;
+    const scale = Math.max(1, Math.abs(valA), Math.abs(valB));
+    const relTol = Math.max(1e-2, 0.005 * scale);
+    const verifiedContinuous = Math.abs(indifferenceResidual) <= relTol;
     const netBenefitAtFlip = pTo ? pTo.netBenefit : (atFlip.recommendation?.netBenefit ?? 0);
 
     // Dollar margin separating the two policies at the current baseline operating point
@@ -416,6 +424,7 @@ export function findFlipThreshold(modelFn, baseParams, param, low, high, tol = 1
       marginAtFlip,
       netBenefitAtFlip,
       indifferenceResidual,
+      verifiedContinuous,
     };
   });
 

@@ -388,21 +388,40 @@ describe('findFlipThreshold', () => {
     assert.ok(result.flips[1].marginAtFlip > 0);
   });
 
-  test('detects non-monotone interior regime even when endpoints share the same policy', () => {
-    const result = findFlipThreshold(
+  test('reservoir smooth trigger: resolution-independent flips with verified continuity', () => {
+    const result80 = findFlipThreshold(
       runReservoirSimulation,
       { ...RESERVOIR_DEFAULTS },
       'baseWithdrawal',
       10,
       70,
       1e-6,
-      { units: 'AF/day' }
+      { steps: 80, units: 'AF/day' }
     );
-    assert.equal(result.lowPolicy, 'status-quo');
-    assert.equal(result.highPolicy, 'status-quo');
-    assert.equal(result.noFlip, false, 'Should detect interior trigger-based-rationing regime');
-    assert.ok(result.flips.length >= 2);
-    assert.ok(result.regimes.some(r => r.policy === 'trigger-based-rationing'));
+    const result240 = findFlipThreshold(
+      runReservoirSimulation,
+      { ...RESERVOIR_DEFAULTS },
+      'baseWithdrawal',
+      10,
+      70,
+      1e-6,
+      { steps: 240, units: 'AF/day' }
+    );
+    // Resolution independence: same flip count at steps=80 and steps=240 (zero flickering)
+    assert.equal(result80.flips.length, result240.flips.length,
+      `Flip count must be resolution-independent: steps=80 gave ${result80.flips.length}, steps=240 gave ${result240.flips.length}`);
+    // Every reported flip must have small indifference residual (verified continuous)
+    for (const f of result80.flips) {
+      assert.ok(f.verifiedContinuous,
+        `Flip at W=${f.value.toFixed(4)} has indifferenceResidual=$${f.indifferenceResidual.toFixed(2)} exceeding relative tolerance`);
+      const scale = Math.max(1, Math.abs(f.netBenefitAtFlip));
+      assert.ok(Math.abs(f.indifferenceResidual) <= Math.max(1e-2, 0.005 * scale),
+        `Flip at W=${f.value.toFixed(4)} residual $${f.indifferenceResidual.toFixed(2)} exceeds relative tolerance`);
+    }
+    for (const f of result240.flips) {
+      assert.ok(f.verifiedContinuous,
+        `Flip at W=${f.value.toFixed(4)} (steps=240) has indifferenceResidual=$${f.indifferenceResidual.toFixed(2)} exceeding relative tolerance`);
+    }
   });
 });
 

@@ -250,10 +250,16 @@ function formatFlipTransition(flip, ft, benefitUnits) {
   const marginStr = typeof flip.marginAtFlip === 'number'
     ? `$${formatNumber(flip.marginAtFlip)} ${benefitUnits} margin`
     : '';
+  const residualStr = typeof flip.indifferenceResidual === 'number'
+    ? `residual $${formatNumber(flip.indifferenceResidual)}`
+    : '';
+  const verifiedStr = flip.verifiedContinuous === false ? ' (discontinuous)' : '';
   return {
     direction,
     text: `${paramName} ${direction} ${flip.value.toFixed(4)}${paramUnits}: ${fromName} -> ${toName}`,
     marginStr,
+    residualStr,
+    verifiedStr,
   };
 }
 
@@ -287,7 +293,8 @@ function renderDecisionCard() {
     } else {
       const itemsHtml = ft.flips.map((f) => {
         const formatted = formatFlipTransition(f, ft, benefitUnits);
-        return `<div class="flip-entry">${escapeHtml(formatted.text)} <span class="flip-margin">(${escapeHtml(formatted.marginStr)})</span></div>`;
+        const detailStr = [formatted.marginStr, formatted.residualStr].filter(Boolean).join(', ');
+        return `<div class="flip-entry">${escapeHtml(formatted.text)} <span class="flip-margin">(${escapeHtml(detailStr)})${escapeHtml(formatted.verifiedStr)}</span></div>`;
       }).join('');
       flipEl.innerHTML = `<div class="flip-list">${itemsHtml}</div>`;
     }
@@ -303,7 +310,8 @@ function renderDecisionCard() {
   if (sens?.flipThreshold?.primaryFlip) {
     const pf = sens.flipThreshold.primaryFlip;
     const formatted = formatFlipTransition(pf, sens.flipThreshold, benefitUnits);
-    summaryText += ` Nearest flip when ${formatted.text} (${formatted.marginStr}).`;
+    const detailParts = [formatted.marginStr, formatted.residualStr].filter(Boolean).join(', ');
+    summaryText += ` Nearest flip when ${formatted.text} (${detailParts})${formatted.verifiedStr}.`;
   }
   summary.textContent = summaryText;
 }
@@ -371,8 +379,8 @@ function renderHeroEvidenceChart() {
 
   const flipMarkers = (ft?.flips ?? []).map(f => ({
     x: f.value,
-    label: `Flip: ${f.value.toFixed(3)}`,
-    color: '#f59e0b',
+    label: `Flip: ${f.value.toFixed(3)}${typeof f.indifferenceResidual === 'number' ? ` (res $${formatNumber(f.indifferenceResidual)})` : ''}${f.verifiedContinuous === false ? ' [discontinuous]' : ''}`,
+    color: f.verifiedContinuous === false ? '#ef4444' : '#f59e0b',
     dashed: true,
   }));
 

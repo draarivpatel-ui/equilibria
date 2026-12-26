@@ -21,6 +21,8 @@ import {
   computeERPolicies,
   reservoirDerivative,
   reservoirFloorFactor,
+  reservoirRationFactor,
+  reservoirBelowThresholdFraction,
   reservoirAnalyticalEquilibrium,
   reservoirCriticalThresholds,
   reservoirFoldBifurcation,
@@ -1022,6 +1024,183 @@ describe('computeReservoirPolicies', () => {
     const benefits = policies.map(p => p.netBenefit);
     const uniqueBenefits = new Set(benefits.map(b => b.toFixed(6)));
     assert.ok(uniqueBenefits.size > 1, 'Policies should have different net benefits');
+  });
+});
+
+// ============================================================================
+// RESERVOIR: SMOOTH RATIONING TRIGGER REGRESSION TESTS
+// ============================================================================
+
+describe('reservoirRationFactor', () => {
+  test('returns 1.0 when rationing is disabled', () => {
+    assert.equal(reservoirRationFactor(100, { rationingEnabled: false }), 1.0);
+    assert.equal(reservoirRationFactor(0, { rationingEnabled: false }), 1.0);
+    assert.equal(reservoirRationFactor(1000, {}), 1.0);
+  });
+
+  test('approaches 1.0 well above trigger (400 AF)', () => {
+    const p = { ...RESERVOIR_DEFAULTS, rationingEnabled: true };
+    assert.ok(reservoirRationFactor(1000, p) > 0.9999,
+      `Factor at S=1000 should be > 0.9999, got ${reservoirRationFactor(1000, p)}`);
+    assert.ok(reservoirRationFactor(600, p) > 0.999,
+      `Factor at S=600 should be > 0.999, got ${reservoirRationFactor(600, p)}`);
+  });
+
+  test('approaches 1 - rationingCut (0.6) well below trigger', () => {
+    const p = { ...RESERVOIR_DEFAULTS, rationingEnabled: true };
+    assert.ok(Math.abs(reservoirRationFactor(0, p) - 0.6) < 1e-6,
+      `Factor at S=0 should be ~0.6, got ${reservoirRationFactor(0, p)}`);
+    assert.ok(Math.abs(reservoirRationFactor(200, p) - 0.6) < 0.001,
+      `Factor at S=200 should be ~0.6, got ${reservoirRationFactor(200, p)}`);
+  });
+
+  test('equals 1 - cut/2 (0.8) exactly at trigger', () => {
+    const p = { ...RESERVOIR_DEFAULTS, rationingEnabled: true };
+    const trigger = p.rationingTriggerLevel * p.maxStorage; // 400
+    assert.ok(Math.abs(reservoirRationFactor(trigger, p) - 0.8) < 1e-10,
+      `Factor at trigger should be 0.8, got ${reservoirRationFactor(trigger, p)}`);
+  });
+
+  test('is C-infinity smooth: monotincreasing with no jumps', () => {
+    const p = { ...RESERVOIR_DEFAULTS, rationingEnabled: true };
+    let prev = reservoirRationFactor(0, p);
+    for (let S = 1; S <= 1000; S += 1) {
+      const cur = reservoirRationFactor(S, p);
+      assert.ok(cur >= prev - 1e-12, `Factor decreased at S=${S}: ${prev} -> ${cur}`);
+      // Smooth: adjacent difference bounded by Lipschitz constant
+      const maxSlope = p.rationingCut / (4 * p.rationingSmoothWidth * p.maxStorage);
+      assert.ok(cur - prev <= maxSlope + 1e-12,
+        `Factor jump at S=${S}: ${prev} -> ${cur} exceeds Lipschitz bound ${maxSlope}`);
+      prev = cur;
+    }
+  });
+
+  test('respects custom rationingCut and rationingSmoothWidth', () => {
+    const p = { ...RESERVOIR_DEFAULTS, rationingEnabled: true, rationingCut: 0.5, rationingSmoothWidth: 0.05 };
+    assert.ok(Math.abs(reservoirRationFactor(0, p) - 0.5) < 0.001);
+    const trigger = p.rationingTriggerLevel * p.maxStorage;
+    assert.ok(Math.abs(reservoirRationFactor(trigger, p) - 0.75) < 1e-10);
+  });
+});
+
+describe('reservoirBelowThresholdFraction', () => {
+  test('approaches 1 well below threshold (300 AF)', () => {
+    const p = { ...RESERVOIR_DEFAULTS };
+    assert.ok(reservoirBelowThresholdFraction(0, p) > 0.9999);
+    assert.ok(reservoirBelowThresholdFraction(100, p) > 0.999);
+  });
+
+  test('approaches 0 well above threshold', () => {
+    const p = { ...RESERVOIR_DEFAULTS };
+    assert.ok(reservoirBelowThresholdFraction(1000, p) < 0.0001);
+    assert.ok(reservoirBelowThresholdFraction(600, p) < 0.001);
+  });
+
+  test('equals 0.5 exactly at threshold', () => {
+    const p = { ...RESERVOIR_DEFAULTS };
+    const threshold = p.rationingThreshold * p.maxStorage; // 300
+    assert.ok(Math.abs(reservoirBelowThresholdFraction(threshold, p) - 0.5) < 1e-10);
+  });
+
+  test('is monotonically decreasing and smooth', () => {
+    const p = { ...RESERVOIR_DEFAULTS };
+    let prev = reservoirBelowThresholdFraction(0, p);
+    for (let S = 1; S <= 1000; S += 1) {
+      const cur = reservoirBelowThresholdFraction(S, p);
+      assert.ok(cur <= prev + 1e-12, `Fraction increased at S=${S}`);
+      prev = cur;
+    }
+  });
+});
+
+describe('Reservoir smooth trigger: continuity regression tests', () => {
+  test('rationNetValue - sqNetValue is continuous across W in [25, 45] (no chattering jumps)', () => {
+    const base = { ...RESERVOIR_DEFAULTS };
+    const N = 240;
+    const diffs = [];
+    for (let i = 0; i <= N; i++) {
+      const W = 25 + (45 - 25) * i / N;
+      const sq = runReservoirSimulation({ ...base, baseWithdrawal: W, _skipPolicies: true });
+      const ration = runReservoirSimulation({ ...base, baseWithdrawal: W, rationingEnabled: true, _skipPolicies: true });
+      diffs.push(ration.metrics.netValue - sq.metrics.netValue);
+    }
+
+    // Check first differences: no discontinuous jumps
+    // The smooth Lipschitz bound: max slope of ration factor is cut/(4*width)
+    // Combined with economic sensitivity, adjacent jumps should be bounded
+    const dW = 20 / N;
+    for (let i = 1; i < diffs.length; i++) {
+      const jump = Math.abs(diffs[i] - diffs[i - 1]);
+      // Generous bound: $500K per unit W (captures steep but continuous slopes near depletion)
+      const maxJumpPerUnitW = 500000;
+      assert.ok(jump <= maxJumpPerUnitW * dW,
+        `Discontinuous jump at W=${(25 + 20 * i / N).toFixed(4)}: $${jump.toFixed(2)} exceeds bound $${(maxJumpPerUnitW * dW).toFixed(2)}`);
+    }
+
+    // Check second differences: smoothness (no kinks)
+    // Second difference should be small relative to first difference
+    let maxSecondDiff = 0;
+    for (let i = 1; i < diffs.length - 1; i++) {
+      const secondDiff = Math.abs(diffs[i + 1] - 2 * diffs[i] + diffs[i - 1]);
+      if (secondDiff > maxSecondDiff) maxSecondDiff = secondDiff;
+    }
+    // Second difference bound: smooth functions have small curvature
+    assert.ok(maxSecondDiff < 5000,
+      `Max second difference $${maxSecondDiff.toFixed(2)} exceeds smoothness bound $5000 (indicates kink/discontinuity)`);
+  });
+
+  test('daysBelowRationing is continuous across W in [25, 45]', () => {
+    const base = { ...RESERVOIR_DEFAULTS };
+    const N = 240;
+    let prevDays = null;
+    for (let i = 0; i <= N; i++) {
+      const W = 25 + (45 - 25) * i / N;
+      const sq = runReservoirSimulation({ ...base, baseWithdrawal: W, _skipPolicies: true });
+      const days = sq.metrics.daysBelowRationing;
+      if (prevDays !== null) {
+        const jump = Math.abs(days - prevDays);
+        // Smooth accumulation: adjacent change bounded by dW * max_rate
+        // Max rate of change is bounded by the trajectory sensitivity
+        assert.ok(jump < 5.0,
+          `daysBelowRationing jump at W=${W.toFixed(4)}: ${prevDays.toFixed(4)} -> ${days.toFixed(4)} (jump=${jump.toFixed(4)})`);
+      }
+      prevDays = days;
+    }
+  });
+
+  test('smooth trigger produces zero chattering: derivative is continuous in S', () => {
+    const p = { ...RESERVOIR_DEFAULTS, rationingEnabled: true };
+    // Scan derivative across the trigger zone
+    let prevD = null;
+    for (let S = 350; S <= 450; S += 0.5) {
+      const d = reservoirDerivative(0, [S], p)[0];
+      if (prevD !== null) {
+        const jump = Math.abs(d - prevD);
+        // Derivative should change smoothly (bounded by second derivative of logistic)
+        assert.ok(jump < 1.0,
+          `Derivative jump at S=${S}: ${prevD.toFixed(6)} -> ${d.toFixed(6)} (jump=${jump.toFixed(6)})`);
+      }
+      prevD = d;
+    }
+  });
+
+  test('unforced steady-state error stays < 1e-4 with smooth trigger', () => {
+    const err = computeReservoirSteadyStateError({});
+    assert.ok(err < 1e-4, `Steady-state error ${err} should be < 1e-4`);
+  });
+
+  test('mass balance residual stays <= 2e-12 with smooth trigger', () => {
+    const result = runReservoirSimulation({ rationingEnabled: true });
+    const residual = checkReservoirMassBalance(result.trajectory, result.params);
+    assert.ok(residual <= 2e-12, `Mass balance residual ${residual} should be <= 2e-12`);
+  });
+
+  test('minStorage >= 0 always with smooth trigger', () => {
+    for (const W of [10, 30, 50, 70]) {
+      const result = runReservoirSimulation({ baseWithdrawal: W, rationingEnabled: true });
+      assert.ok(result.metrics.minStorage >= 0,
+        `minStorage (${result.metrics.minStorage}) must be >= 0 at W=${W}`);
+    }
   });
 });
 

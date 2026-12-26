@@ -47,16 +47,19 @@ Inspired by the GIL featured prompt: *"What happens to a bike-share station when
 
 ### Contrasting Preset 2: Watershed Reservoir Drought Tipping Point
 
-**Model:** Nonlinear storage-area evaporation ODE with smooth zero-floor protection. Storage NEVER goes negative under any parameter set. Unified simulated ODE and exact unforced analytical equilibrium.
+**Model:** Nonlinear storage-area evaporation ODE with smooth zero-floor protection and a C-infinity logistic drought rationing trigger. Storage NEVER goes negative under any parameter set. Unified simulated ODE and exact unforced analytical equilibrium.
 
 **Key Results:**
 - Exact unforced analytical equilibrium: S_star = S_max * ((I_mean - W) / e0)^(1/alpha) = 480.75 AF
 - Critical thresholds (honest naming, not fold bifurcations): W_depletion = I_mean (50 AF/day), W_rationing = I_mean - e0*(S_ration/S_max)^alpha (45.07 AF/day)
+- C-infinity logistic rationing trigger: `rationFactor(S) = (1 - cut) + cut / (1 + exp(-(S - trigger) / width))` centered at trigger = 400 AF with width = 20 AF. Well above 400 AF factor -> 1.0, well below -> 0.6. Zero chattering under fixed-step RK4 (dt = 0.5).
+- Smooth drought-severity metric: `daysBelowRationing` uses a C-infinity logistic indicator centered at 300 AF, eliminating discrete jumps as parameters vary smoothly.
 - Smooth zero-floor: withdrawal and evaporation scale to 0 as S approaches 0; S = max(0, S) clamped after every RK4 step
 - Verified minStorage >= 0 even under extreme drought
 - Unforced steady-state validation (seasonalAmplitude = 0, 5000-day horizon, dt = 0.5) matches analytical equilibrium to < 1e-4 (measured ~3.33e-6 AF), reported separately from the 365-day seasonal transient deviation (~302.69 AF at seasonalAmplitude = 0.3)
 - Mass balance residual ~1.02e-12 (<= 2e-12) via RK4 augmented state variable
-- Three-policy comparison in $/year: Status Quo vs. Trigger-Based Rationing vs. Demand Management + Recycling, all real re-simulations
+- Continuity verified: `rationNetValue - sqNetValue` scanned at 240+ points across W in [25, 45] with zero discontinuous jumps; flip count resolution-independent (identical at steps=80 and steps=240)
+- Three-policy comparison in $/year: Status Quo vs. Trigger-Based Rationing vs. Demand Management + Recycling, all real re-simulations. With default parameters, Status Quo is recommended across the full W in [10, 70] range (water sale revenue dominates drought costs at default economics).
 
 ---
 
@@ -96,7 +99,7 @@ Inspired by the GIL featured prompt: *"What happens to a bike-share station when
 
 - **High-contrast scientific UI:** Light/dark toggle, responsive SVG charts with viewBox.
 - **Zero external dependencies:** No CDNs, no external fonts, no unseeded Math.random.
-- **Offline-first:** Service worker with prefix-scoped cache cleanup (equilibria-v2).
+- **Offline-first:** Service worker with prefix-scoped cache cleanup (equilibria-v3).
 - **Guided 5-step demo:** Interactive walkthrough dock.
 - **Reproducible exports:** CSV (with formula-injection escaping), JSON (with FNV-1a verification digest), and auto-generated Markdown Decision Evidence Brief.
 - **Comprehensive test suite:** 150+ tests via node --test.
