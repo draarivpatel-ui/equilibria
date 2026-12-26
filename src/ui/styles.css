@@ -19,6 +19,16 @@
   --border-light: #475569;
   --chart-grid: #334155;
   --chart-axis: #8496ad;
+  /* Chart text label tokens: each verified >= 4.5:1 (WCAG AA) against the
+     chart container background (--bg-tertiary) in this theme. Raw series
+     colors are for lines/swatches only, never small text. */
+  --chart-label-amber: #fbbf24;
+  --chart-label-green: #4ade80;
+  --chart-label-red: #fca5a5;
+  --chart-label-blue: #93c5fd;
+  --chart-label-neutral: #a8b7ca;
+  --chart-label-violet: #c4b5fd;
+  --chart-label-pink: #f9a8d4;
 }
 
 [data-theme="light"] {
@@ -40,6 +50,15 @@
   --border-light: #cbd5e1;
   --chart-grid: #e2e8f0;
   --chart-axis: #64748b;
+  /* Chart text label tokens: each verified >= 4.5:1 (WCAG AA) against the
+     chart container background (--bg-tertiary) in this theme. */
+  --chart-label-amber: #92400e;
+  --chart-label-green: #166534;
+  --chart-label-red: #b91c1c;
+  --chart-label-blue: #1d4ed8;
+  --chart-label-neutral: #475569;
+  --chart-label-violet: #6d28d9;
+  --chart-label-pink: #be185d;
 }
 
 * {
@@ -206,6 +225,14 @@ body {
 
 .tab-panel.active {
   display: block;
+}
+
+/* Decision tab: slightly tighter vertical rhythm so the verdict banner,
+   decision card, and scenario sliders stay high on 1280x800 screens. */
+#tab-decision .panel,
+#tab-decision .decision-card,
+#tab-decision .verdict-banner {
+  margin-bottom: 1rem;
 }
 
 /* Panels */

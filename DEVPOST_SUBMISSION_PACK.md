@@ -104,10 +104,12 @@ Inspired by the GIL featured prompt: *"What happens to a bike-share station when
 
 - **High-contrast scientific UI:** Light/dark toggle, responsive SVG charts with viewBox.
 - **Zero external dependencies:** No CDNs, no external fonts, no unseeded Math.random.
-- **Offline-first:** Service worker with prefix-scoped cache cleanup (equilibria-v5).
-- **3-step Show me walkthrough:** Interactive spotlight tour of the bike-share decision, reservoir tipping point, and RK4 convergence validation.
+- **Offline-first:** Service worker with prefix-scoped cache cleanup (equilibria-v6).
+- **3-step Show me walkthrough:** Interactive spotlight tour of the bike-share decision, reservoir tipping point, and RK4 convergence validation. Closing the tour restores the visitor's exact slider overrides.
+- **WCAG AA chart labels:** Every chart text label resolves through dedicated per-theme tokens verified at >= 4.5:1 contrast against the chart background in both light and dark themes (raw series colors are used for lines and swatches only).
+- **Honest edge-case copy:** Unstable queues (utilization >= 1) render "Unstable (utilization >= 1)" in the Key Metrics card, Markdown brief, and JSON export instead of Infinity; tied policies read "Tied: A and B (difference $0.00/day)"; flip transitions agree exactly across the verdict banner, Decision Card, summary, and exports.
 - **Reproducible exports:** CSV (with formula-injection escaping), JSON (with FNV-1a verification digest), and auto-generated Markdown Decision Evidence Brief.
-- **Comprehensive test suite:** 401 tests via node --test (401/401 passing), plus 197 static checks via npm run check (197/197 passing, 0 warnings, 0 errors).
+- **Comprehensive test suite:** 443 tests via node --test (443/443 passing), plus 238 static checks via npm run check (238/238 passing, 0 warnings, 0 errors).
 - **Automated compliance checks:** npm run check validates syntax, zero external URLs, zero unseeded Math.random, zero personal paths, zero em/en dashes, and more.
 
 ---
@@ -149,7 +151,7 @@ Inspired by the GIL featured prompt: *"What happens to a bike-share station when
 ## How to Run
 
 ```bash
-# Run the test suite (401 tests)
+# Run the test suite (443 tests)
 npm test
 
 # Run compliance checks
@@ -169,7 +171,7 @@ No build step. No npm install required. Zero dependencies.
 | File | Purpose |
 |------|---------|
 | index.html | Application shell with all tabs and panels |
-| sw.js | Service worker for offline-first caching (equilibria-v5) |
+| sw.js | Service worker for offline-first caching (equilibria-v6) |
 | src/engine/ode.js | RK4 integrator with adaptive step-halving |
 | src/engine/models.js | Three dynamical system models |
 | src/engine/sensitivity.js | Tornado, frontier, Monte Carlo, validation |
@@ -179,6 +181,9 @@ No build step. No npm install required. Zero dependencies.
 | src/ui/verdict.js | One-sentence verdict banner builder |
 | src/ui/walkthrough.js | 3-step Show me spotlight walkthrough |
 | src/ui/params.js | Scenario parameter slider definitions |
+| src/ui/format.js | Number, currency, and flip-transition formatters |
+| src/ui/chart-contrast.js | WCAG contrast math and chart label token map |
+| src/ui/sensitivity-panel.js | Quick vs full sensitivity payload computation |
 | src/ui/styles.css | Light/dark theme styles |
 | tests/ode.test.js | RK4, convergence, adaptive tests |
 | tests/models.test.js | Model correctness tests |
@@ -186,8 +191,9 @@ No build step. No npm install required. Zero dependencies.
 | tests/export.test.js | Export format tests |
 | tests/verdict.test.js | Verdict banner and UX shell tests |
 | tests/scenario-params.test.js | Slider overrides, vendor scrub, ER cost verdict tests |
+| tests/v6-review-fixes.test.js | Unstable-queue guards, flip direction, sensitivity state separation, chart contrast, tie wording |
 | tests/integration.test.js | End-to-end and compliance tests |
-| scripts/check.js | Compliance validation script (197 checks) |
+| scripts/check.js | Compliance validation script (238 checks) |
 
 ---
 

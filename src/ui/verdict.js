@@ -51,8 +51,15 @@ export function buildVerdict(modelResult, sensitivityResult, meta = {}) {
     (p) => typeof p.netBenefit === 'number' && p.netBenefit < 0
   );
 
+  // Honest framing: when the top two policies are within one cent, report a
+  // tie instead of claiming one "wins right now, leading by $0.00".
+  const TIE_TOLERANCE = 0.01;
+  const tied = runnerUp !== null && Math.abs(margin) < TIE_TOLERANCE;
+
   let sentence;
-  if (allNegative) {
+  if (tied) {
+    sentence = `Tied: ${recommendation.name} and ${runnerUp.name} (difference ${formatMoney(margin)}${phrase})`;
+  } else if (allNegative) {
     const costWord = /year/i.test(benefitUnits) ? 'annual' : 'daily';
     const statusQuo = modelResult.policies.find((p) => p.id === 'status-quo');
     const savings = statusQuo && statusQuo.id !== recommendation.id

@@ -91,7 +91,6 @@
           <h3>Scenario Parameters</h3>
           <button id="reset-params" class="btn btn-secondary" type="button">Reset defaults</button>
         </div>
-        <p class="panel-note">What flips the recommendation? Move any slider to recompute the live model, verdict banner, flip thresholds, and charts. Reset defaults restores the exact preset baselines.</p>
         <div id="scenario-params-grid" class="scenario-params-grid"></div>
       </div>
 
@@ -244,6 +243,7 @@
         <h2>Sensitivity & Uncertainty Analysis</h2>
         <p class="panel-intro">Tornado diagrams, 2D decision-flip frontiers, and Monte Carlo stability analysis.</p>
         <button id="run-sensitivity" class="btn btn-primary">Run Sensitivity Analysis</button>
+        <p id="sensitivity-stale-note" class="panel-note hidden">Scenario sliders changed since this analysis ran. Select Run Sensitivity Analysis to recompute everything with the current slider values.</p>
       </div>
 
       <div id="sensitivity-results" class="hidden">
@@ -409,7 +409,7 @@
   </main>
 
   <footer class="app-footer">
-    <p>Equilibria v5.0.0 | Zero-dependency offline-first mathematical modeling</p>
+    <p>Equilibria v6.0.0 | Zero-dependency offline-first mathematical modeling</p>
     <p>Global Mathematical Modeling & Innovation Challenge (GIL) 2026</p>
     <p class="ai-disclosure">Built with AI coding assistants. Deterministic automated verification.</p>
   </footer>

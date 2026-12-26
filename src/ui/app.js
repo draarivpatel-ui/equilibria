@@ -13,10 +13,6 @@ import {
 } from '../engine/models.js';
 
 import {
-  tornadoSensitivity,
-  decisionFlipFrontier,
-  findFlipThreshold,
-  monteCarloAnalysis,
   runFullValidationSuite,
 } from '../engine/sensitivity.js';
 
@@ -39,6 +35,18 @@ import {
 import { buildVerdict } from './verdict.js';
 import { createWalkthrough } from './walkthrough.js';
 import { SLIDER_DEFS, sliderReadout } from './params.js';
+import {
+  formatNumber,
+  formatSignedCurrency,
+  formatMetricName,
+  formatFlipTransition,
+} from './format.js';
+import {
+  SENSITIVITY_CONFIG,
+  computeQuickSensitivity,
+  computeFullSensitivity,
+  computeFrontierUpdate,
+} from './sensitivity-panel.js';
 
 // ============================================================================
 // STATE
@@ -47,7 +55,12 @@ import { SLIDER_DEFS, sliderReadout } from './params.js';
 const state = {
   currentModel: null,
   modelResult: null,
+  // Quick payload for the Decision tab (decision card, verdict, hero chart).
+  // Recomputed on every simulation run.
   sensitivityResult: null,
+  // Full Sensitivity-tab payload (frontier, paramRanges, 500-sample MC).
+  // Stored separately so Decision-tab quick re-runs never clobber it.
+  sensitivityTabResult: null,
   validationResult: null,
   theme: 'dark',
   paramOverrides: {},
@@ -78,24 +91,30 @@ const MODEL_NAMES = {
 const MODEL_META = {
   'bike-share': {
     benefitUnits: '$/day',
-    flipParam: 'returnRate',
-    flipParamLabel: 'returnRate',
-    flipParamUnits: 'return ratio',
-    flipRange: { low: 0.3, high: 1.2 },
+    flipParam: SENSITIVITY_CONFIG['bike-share'].frontierParam1,
+    flipParamUnits: SENSITIVITY_CONFIG['bike-share'].flipUnits,
+    flipRange: {
+      low: SENSITIVITY_CONFIG['bike-share'].frontierRange1.min,
+      high: SENSITIVITY_CONFIG['bike-share'].frontierRange1.max,
+    },
   },
   'er-surge': {
     benefitUnits: '$/day',
-    flipParam: 'surgeMultiplier',
-    flipParamLabel: 'surgeMultiplier',
-    flipParamUnits: 'x baseline',
-    flipRange: { low: 1.0, high: 3.0 },
+    flipParam: SENSITIVITY_CONFIG['er-surge'].frontierParam1,
+    flipParamUnits: SENSITIVITY_CONFIG['er-surge'].flipUnits,
+    flipRange: {
+      low: SENSITIVITY_CONFIG['er-surge'].frontierRange1.min,
+      high: SENSITIVITY_CONFIG['er-surge'].frontierRange1.max,
+    },
   },
   'reservoir': {
     benefitUnits: '$/year',
-    flipParam: 'baseWithdrawal',
-    flipParamLabel: 'baseWithdrawal',
-    flipParamUnits: 'AF/day',
-    flipRange: { low: 10, high: 70 },
+    flipParam: SENSITIVITY_CONFIG['reservoir'].frontierParam1,
+    flipParamUnits: SENSITIVITY_CONFIG['reservoir'].flipUnits,
+    flipRange: {
+      low: SENSITIVITY_CONFIG['reservoir'].frontierRange1.min,
+      high: SENSITIVITY_CONFIG['reservoir'].frontierRange1.max,
+    },
   },
 };
 
@@ -137,7 +156,7 @@ function toggleTheme() {
     renderTrajectoryChart();
   }
   if (state.validationResult) renderValidationCharts();
-  if (state.sensitivityResult) renderSensitivityCharts();
+  if (state.sensitivityTabResult) renderSensitivityCharts();
 }
 
 // ============================================================================
@@ -252,14 +271,27 @@ function runSimulation() {
   if (modelId !== state.currentModel) {
     state.currentModel = modelId;
     state.paramOverrides = {};
+    // The full Sensitivity-tab payload is scenario-specific: drop it on
+    // scenario change so stale frontier ranges can never be reused.
+    state.sensitivityTabResult = null;
+    document.getElementById('sensitivity-results').classList.add('hidden');
     renderScenarioParams();
   }
   const runner = MODEL_RUNNERS[modelId];
   const params = currentEffectiveParams();
   state.modelResult = runner(params);
 
-  // Also run quick sensitivity for decision card and hero evidence chart
-  state.sensitivityResult = runQuickSensitivity(modelId, params);
+  // Quick sensitivity for the decision card, verdict banner, and hero chart
+  state.sensitivityResult = computeQuickSensitivity(modelId, runner, params);
+
+  // Parameter changes invalidate the full Sensitivity-tab analysis: mark it
+  // stale (kept visible with a notice) instead of letting it silently show
+  // charts computed from old parameters. A re-run with identical params
+  // (e.g. the Run Simulation button) leaves the analysis valid.
+  if (state.sensitivityTabResult &&
+      JSON.stringify(params) !== JSON.stringify(state.sensitivityTabResult.paramsSnapshot)) {
+    markSensitivityStale();
+  }
 
   renderDecisionCard();
   renderVerdictBanner();
@@ -274,87 +306,15 @@ function runSimulation() {
   document.getElementById('export-md').disabled = false;
 }
 
-function runQuickSensitivity(modelId, baseParams) {
-  const runner = MODEL_RUNNERS[modelId];
-  const defaults = baseParams ?? MODEL_DEFAULTS[modelId];
-  const meta = MODEL_META[modelId];
-
-  // Always rank Tornado and Monte Carlo on the recommended-policy net benefit
-  const metricKey = 'recommendation.netBenefit';
-  let paramRanges = {};
-
-  if (modelId === 'bike-share') {
-    paramRanges = {
-      returnRate: { low: 0.3, high: 1.2 },
-      baseDepartureRate: { low: 2.0, high: 5.0 },
-      lostTripPenalty: { low: 1.0, high: 5.0 },
-      rebalancingCostPerBike: { low: 1.0, high: 8.0 },
-    };
-  } else if (modelId === 'er-surge') {
-    paramRanges = {
-      surgeMultiplier: { low: 1.0, high: 3.0 },
-      baseArrivalRate: { low: 4.0, high: 10.0 },
-      numDoctors: { low: 3, high: 6 },
-      serviceRate: { low: 1.5, high: 3.0 },
-    };
-  } else if (modelId === 'reservoir') {
-    paramRanges = {
-      baseWithdrawal: { low: 20, high: 60 },
-      baseInflow: { low: 30, high: 70 },
-      evapCoeff: { low: 15, high: 45 },
-    };
-  }
-
-  const tornado = tornadoSensitivity(runner, defaults, paramRanges, metricKey);
-  const flipThreshold = findFlipThreshold(
-    runner,
-    defaults,
-    meta.flipParam,
-    meta.flipRange.low,
-    meta.flipRange.high,
-    1e-6,
-    { steps: 80, units: meta.flipParamUnits }
-  );
-
-  // Quick Monte Carlo (fewer samples for UI responsiveness)
-  const distributions = {};
-  for (const [param, range] of Object.entries(paramRanges)) {
-    distributions[param] = { type: 'uniform', low: range.low, high: range.high };
-  }
-  const monteCarlo = monteCarloAnalysis(runner, defaults, distributions, metricKey, 200, 42);
-
-  return { tornado, flipThreshold, monteCarlo };
-}
-
-function formatSignedCurrency(val, units) {
-  const sign = val >= 0 ? '+' : '-';
-  return `${sign}$${formatNumber(Math.abs(val))} ${units}`;
-}
-
-function formatFlipTransition(flip, ft, benefitUnits) {
-  const paramName = ft.parameter || 'parameter';
-  const paramUnits = ft.units ? ` ${ft.units}` : '';
-  const cur = ft.currentValue;
-  let direction = 'crosses';
-  if (typeof cur === 'number' && isFinite(cur)) {
-    direction = flip.value >= cur ? 'rises above' : 'drops below';
-  }
-  const fromName = flip.fromPolicyName || flip.fromPolicy;
-  const toName = flip.toPolicyName || flip.toPolicy;
-  const marginStr = typeof flip.marginAtFlip === 'number'
-    ? `$${formatNumber(flip.marginAtFlip)} ${benefitUnits} margin`
-    : '';
-  const residualStr = typeof flip.indifferenceResidual === 'number'
-    ? `residual $${formatNumber(flip.indifferenceResidual)}`
-    : '';
-  const verifiedStr = flip.verifiedContinuous === false ? ' (discontinuous)' : '';
-  return {
-    direction,
-    text: `${paramName} ${direction} ${flip.value.toFixed(4)}${paramUnits}: ${fromName} -> ${toName}`,
-    marginStr,
-    residualStr,
-    verifiedStr,
-  };
+/**
+ * Mark the full Sensitivity-tab payload stale after parameter changes and
+ * surface a notice so the visitor knows to re-run the analysis.
+ */
+function markSensitivityStale() {
+  if (!state.sensitivityTabResult) return;
+  state.sensitivityTabResult.stale = true;
+  const note = document.getElementById('sensitivity-stale-note');
+  if (note) note.classList.remove('hidden');
 }
 
 function renderDecisionCard() {
@@ -695,13 +655,20 @@ function renderMetrics() {
     avgStorage: 'Avg Storage (AF)',
     finalStorage: 'Final Storage (AF)',
     rCrit: 'Critical Return Rate (r_crit)',
+    wqBaseMinutes: 'Baseline Queue Wait Wq (min)',
+    wqSurgeMinutes: 'Surge Queue Wait Wq (min)',
   };
   const SKIP_KEYS = new Set(['netSocialValue', 'equilibriumError']);
+  // Metrics that are null (or non-finite) because the queue is unstable
+  // (utilization >= 1) render an explicit status instead of Infinity/NaN.
+  const UNSTABLE_METRIC_KEYS = new Set(['wqBaseMinutes', 'wqSurgeMinutes']);
 
   for (const [key, value] of Object.entries(result.metrics)) {
     if (SKIP_KEYS.has(key)) continue;
-    if (typeof value !== 'number' && typeof value !== 'boolean') continue;
-    if (typeof value === 'object') continue;
+
+    const unstable = (value === null && UNSTABLE_METRIC_KEYS.has(key)) ||
+      (typeof value === 'number' && !isFinite(value));
+    if (!unstable && typeof value !== 'number' && typeof value !== 'boolean') continue;
 
     const item = document.createElement('div');
     item.className = 'metric-item';
@@ -709,7 +676,10 @@ function renderMetrics() {
     let displayValue;
     let className = 'metric-value';
 
-    if (typeof value === 'boolean') {
+    if (unstable) {
+      displayValue = 'Unstable (utilization >= 1)';
+      className += ' bad';
+    } else if (typeof value === 'boolean') {
       displayValue = value ? 'Yes' : 'No';
       className += value ? ' good' : ' bad';
     } else if (Math.abs(value) >= 1000) {
@@ -838,86 +808,21 @@ function runSensitivity() {
 
   const modelId = state.currentModel;
   const runner = MODEL_RUNNERS[modelId];
-  const defaults = currentEffectiveParams();
-  const meta = MODEL_META[modelId];
+  // Always compute from the active merged parameters (defaults plus any
+  // live slider overrides) so the analysis matches what the Decision tab
+  // currently shows.
+  const params = currentEffectiveParams();
 
-  // Rank Tornado and Monte Carlo on the recommended-policy decision metric
-  const metricKey = 'recommendation.netBenefit';
-  let paramRanges = {};
-  let frontierParam1 = '';
-  let frontierParam2 = '';
-  let frontierRange1 = { min: 0, max: 1 };
-  let frontierRange2 = { min: 0, max: 1 };
+  state.sensitivityTabResult = computeFullSensitivity(modelId, runner, params);
 
-  if (modelId === 'bike-share') {
-    paramRanges = {
-      returnRate: { low: 0.3, high: 1.2 },
-      baseDepartureRate: { low: 2.0, high: 5.0 },
-      lostTripPenalty: { low: 1.0, high: 5.0 },
-      rebalancingCostPerBike: { low: 1.0, high: 8.0 },
-    };
-    frontierParam1 = 'returnRate';
-    frontierParam2 = 'rebalancingCostPerBike';
-    frontierRange1 = { min: 0.3, max: 1.2 };
-    frontierRange2 = { min: 1.0, max: 8.0 };
-  } else if (modelId === 'er-surge') {
-    paramRanges = {
-      surgeMultiplier: { low: 1.0, high: 3.0 },
-      baseArrivalRate: { low: 4.0, high: 10.0 },
-      numDoctors: { low: 3, high: 6 },
-      serviceRate: { low: 1.5, high: 3.0 },
-    };
-    frontierParam1 = 'surgeMultiplier';
-    frontierParam2 = 'numDoctors';
-    frontierRange1 = { min: 1.0, max: 3.0 };
-    frontierRange2 = { min: 2, max: 8 };
-  } else if (modelId === 'reservoir') {
-    paramRanges = {
-      baseWithdrawal: { low: 20, high: 60 },
-      baseInflow: { low: 30, high: 70 },
-      evapCoeff: { low: 15, high: 45 },
-      evapExponent: { low: 1.0, high: 2.0 },
-    };
-    frontierParam1 = 'baseWithdrawal';
-    frontierParam2 = 'baseInflow';
-    frontierRange1 = { min: 10, max: 70 };
-    frontierRange2 = { min: 20, max: 80 };
-  }
-
-  const tornado = tornadoSensitivity(runner, defaults, paramRanges, metricKey);
-  const frontier = decisionFlipFrontier(
-    runner, defaults,
-    frontierParam1, frontierRange1,
-    frontierParam2, frontierRange2,
-    15
-  );
-
-  const distributions = {};
-  for (const [param, range] of Object.entries(paramRanges)) {
-    distributions[param] = { type: 'uniform', low: range.low, high: range.high };
-  }
-  const monteCarlo = monteCarloAnalysis(runner, defaults, distributions, metricKey, 500, 12345);
-
-  const flipThreshold = findFlipThreshold(
-    runner, defaults, frontierParam1, frontierRange1.min, frontierRange1.max, 1e-6,
-    { steps: 80, units: meta.flipParamUnits }
-  );
-
-  state.sensitivityResult = {
-    tornado,
-    frontier,
-    monteCarlo,
-    flipThreshold,
-    frontierParam1,
-    frontierParam2,
-    paramRanges,
-  };
+  const note = document.getElementById('sensitivity-stale-note');
+  if (note) note.classList.add('hidden');
 
   renderSensitivityCharts();
 }
 
 function renderSensitivityCharts() {
-  const sens = state.sensitivityResult;
+  const sens = state.sensitivityTabResult;
   if (!sens) return;
 
   document.getElementById('sensitivity-results').classList.remove('hidden');
@@ -989,7 +894,7 @@ function renderSensitivityCharts() {
 }
 
 function populateFrontierSelects() {
-  const sens = state.sensitivityResult;
+  const sens = state.sensitivityTabResult;
   if (!sens?.paramRanges) return;
 
   const select1 = document.getElementById('frontier-param1');
@@ -1007,25 +912,21 @@ function populateFrontierSelects() {
 }
 
 function updateFrontier() {
-  const sens = state.sensitivityResult;
-  if (!sens) return;
+  const sens = state.sensitivityTabResult;
+  if (!sens || !sens.paramRanges) return;
 
   const modelId = state.currentModel;
   const runner = MODEL_RUNNERS[modelId];
-  const defaults = currentEffectiveParams();
+  // Recompute from the active merged parameters so the frontier always
+  // reflects the current slider positions, even after the payload was
+  // marked stale by a slider move.
+  const params = currentEffectiveParams();
 
   const param1 = document.getElementById('frontier-param1').value;
   const param2 = document.getElementById('frontier-param2').value;
 
-  const range1 = sens.paramRanges[param1];
-  const range2 = sens.paramRanges[param2];
-
-  const frontier = decisionFlipFrontier(
-    runner, defaults,
-    param1, { min: range1.low, max: range1.high },
-    param2, { min: range2.low, max: range2.high },
-    15
-  );
+  const frontier = computeFrontierUpdate(runner, params, sens.paramRanges, param1, param2);
+  if (!frontier) return;
 
   sens.frontier = frontier;
   sens.frontierParam1 = param1;
@@ -1045,6 +946,17 @@ function updateFrontier() {
 // EXPORT TAB
 // ============================================================================
 
+/**
+ * Sensitivity payload to include in exports: prefer a fresh (non-stale)
+ * full Sensitivity-tab analysis when one exists, otherwise the live quick
+ * payload that always matches the current slider positions.
+ */
+function sensitivityForExport() {
+  const tab = state.sensitivityTabResult;
+  if (tab && !tab.stale) return tab;
+  return state.sensitivityResult;
+}
+
 function initExport() {
   document.getElementById('export-csv').addEventListener('click', () => {
     if (!state.modelResult) return;
@@ -1063,21 +975,22 @@ function initExport() {
 
   document.getElementById('export-json').addEventListener('click', () => {
     if (!state.modelResult) return;
+    const sens = sensitivityForExport();
     const exportState = {
       model: state.currentModel,
       params: state.modelResult.params,
       metrics: state.modelResult.metrics,
       recommendation: state.modelResult.recommendation,
       policies: state.modelResult.policies,
-      sensitivity: state.sensitivityResult ? {
-        tornado: state.sensitivityResult.tornado,
-        flipThreshold: state.sensitivityResult.flipThreshold,
-        monteCarlo: state.sensitivityResult.monteCarlo ? {
-          percentiles: state.sensitivityResult.monteCarlo.percentiles,
-          flipProbability: state.sensitivityResult.monteCarlo.flipProbability,
-          policyCounts: state.sensitivityResult.monteCarlo.policyCounts,
-          nSamples: state.sensitivityResult.monteCarlo.nSamples,
-          seed: state.sensitivityResult.monteCarlo.seed,
+      sensitivity: sens ? {
+        tornado: sens.tornado,
+        flipThreshold: sens.flipThreshold,
+        monteCarlo: sens.monteCarlo ? {
+          percentiles: sens.monteCarlo.percentiles,
+          flipProbability: sens.monteCarlo.flipProbability,
+          policyCounts: sens.monteCarlo.policyCounts,
+          nSamples: sens.monteCarlo.nSamples,
+          seed: sens.monteCarlo.seed,
         } : null,
       } : null,
     };
@@ -1089,7 +1002,7 @@ function initExport() {
     if (!state.modelResult) return;
     const md = generateDecisionBrief(
       state.modelResult,
-      state.sensitivityResult,
+      sensitivityForExport(),
       state.validationResult
     );
     downloadFile(md, `equilibria-${state.currentModel}-brief.md`, 'text/markdown');
@@ -1099,22 +1012,6 @@ function initExport() {
 // ============================================================================
 // UTILITIES
 // ============================================================================
-
-function formatNumber(n) {
-  if (typeof n !== 'number') return String(n);
-  if (Math.abs(n) >= 1e6) return (n / 1e6).toFixed(2) + 'M';
-  if (Math.abs(n) >= 1e3) return (n / 1e3).toFixed(2) + 'k';
-  if (Number.isInteger(n)) return String(n);
-  return n.toFixed(4);
-}
-
-function formatMetricName(key) {
-  return key
-    .replace(/([A-Z])/g, ' $1')
-    .replace(/^./, s => s.toUpperCase())
-    .replace(/_/g, ' ')
-    .trim();
-}
 
 function escapeHtml(str) {
   return String(str)
@@ -1152,6 +1049,13 @@ function initWalkthrough() {
     loadScenario,
     runValidation,
     verdictSentence: () => buildVerdict(state.modelResult, state.sensitivityResult, MODEL_META[state.currentModel]),
+    // The walkthrough switches scenarios mid-tour, which clears slider
+    // overrides; on exit this restores the visitor's exact prior overrides.
+    restoreParams: (overrides) => {
+      state.paramOverrides = { ...overrides };
+      renderScenarioParams();
+      runSimulation();
+    },
   });
   btn.addEventListener('click', () => walkthrough.start());
 }

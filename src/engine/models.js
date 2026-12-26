@@ -592,7 +592,10 @@ export function runERSimulation(params = {}) {
   const avgWaitMinutes = totalPatients > 0 ? (totalWaitHours / totalPatients) * 60 : 0;
   const avgQueueLength = totalWaitHours / p.simHours;
 
-  // Baseline steady-state Erlang-C (rho_base < 1, valid and finite)
+  // Baseline steady-state Erlang-C. Defaults keep rho_base < 1 (valid and
+  // finite), but live parameter overrides can push rho_base >= 1, where the
+  // queue is unstable and Wq diverges. Both Wq metrics are then reported as
+  // null with an explicit stable/unstable status instead of Infinity.
   const lambdaBase = p.baseArrivalRate;
   const rhoBase = lambdaBase / (p.numDoctors * p.serviceRate);
   const erlangCBase = erlangC(lambdaBase, p.serviceRate, p.numDoctors);
@@ -631,8 +634,10 @@ export function runERSimulation(params = {}) {
       rhoSurge,
       erlangCBase,
       erlangCSurge,
-      wqBaseMinutes: wqBase * 60,
+      wqBaseMinutes: isFinite(wqBase) ? wqBase * 60 : null,
       wqSurgeMinutes: isFinite(wqSurge) ? wqSurge * 60 : null,
+      wqBaseStatus: rhoBase < 1 ? 'stable' : 'unstable',
+      wqSurgeStatus: rhoSurge < 1 ? 'stable' : 'unstable',
       lambdaBase,
       lambdaSurge,
       capacityPerHour: p.numDoctors * p.serviceRate,

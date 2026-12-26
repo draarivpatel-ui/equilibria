@@ -1,11 +1,11 @@
 /**
  * Equilibria Service Worker
  * Offline-first caching with strictly prefix-scoped cleanup.
- * Cache name: equilibria-v5
+ * Cache name: equilibria-v6
  * Cleanup: only deletes caches starting with 'equilibria-'
  */
 
-const CACHE_NAME = 'equilibria-v5';
+const CACHE_NAME = 'equilibria-v6';
 const CACHE_PREFIX = 'equilibria-';
 
 const PRECACHE_URLS = [
@@ -17,6 +17,9 @@ const PRECACHE_URLS = [
   './src/ui/verdict.js',
   './src/ui/walkthrough.js',
   './src/ui/params.js',
+  './src/ui/format.js',
+  './src/ui/chart-contrast.js',
+  './src/ui/sensitivity-panel.js',
   './src/engine/ode.js',
   './src/engine/models.js',
   './src/engine/sensitivity.js',

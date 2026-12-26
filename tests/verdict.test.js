@@ -226,12 +226,15 @@ describe('First-10-Seconds UX Shell', () => {
     assert.ok(!/<p[\s>]/.test(logoMatch[1]), 'no paragraph inside the logo block');
   });
 
-  test('sw.js uses equilibria-v5 and precaches the new UI modules', () => {
+  test('sw.js uses equilibria-v6 and precaches the new UI modules', () => {
     const sw = readFileSync(join(ROOT, 'sw.js'), 'utf-8');
-    assert.ok(sw.includes('equilibria-v5'));
+    assert.ok(sw.includes('equilibria-v6'));
     assert.ok(sw.includes("'./src/ui/verdict.js'"));
     assert.ok(sw.includes("'./src/ui/walkthrough.js'"));
     assert.ok(sw.includes("'./src/ui/params.js'"));
+    assert.ok(sw.includes("'./src/ui/format.js'"));
+    assert.ok(sw.includes("'./src/ui/chart-contrast.js'"));
+    assert.ok(sw.includes("'./src/ui/sensitivity-panel.js'"));
   });
 
   test('every precached path exists on disk', () => {

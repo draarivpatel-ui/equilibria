@@ -4,6 +4,8 @@
  * All charts use viewBox for proper scaling at any resolution.
  */
 
+import { labelTokenForColor, pickOnColorText } from './chart-contrast.js';
+
 const SVG_NS = 'http://www.w3.org/2000/svg';
 
 /**
@@ -22,6 +24,24 @@ function svgEl(tag, attrs = {}) {
  */
 function cssVar(name) {
   return getComputedStyle(document.documentElement).getPropertyValue(name).trim();
+}
+
+/**
+ * Resolve a WCAG AA text color for a label associated with a raw series
+ * color. Maps the series color to its dedicated --chart-label-* token
+ * (verified >= 4.5:1 against the chart background in both themes) and
+ * falls back to the neutral label token, then the provided fallback.
+ * Raw series colors are never used directly for small text.
+ */
+function labelFill(color, fallback) {
+  const token = labelTokenForColor(color);
+  if (token) {
+    const value = cssVar(token);
+    if (value) return value;
+  }
+  const neutral = cssVar('--chart-label-neutral');
+  if (neutral) return neutral;
+  return fallback;
 }
 
 /**
@@ -277,10 +297,9 @@ export function renderEvidenceChart(container, config) {
           x: rx1 + rw / 2,
           y: margin.top + 16,
           'text-anchor': 'middle',
-          fill: reg.color || textColor,
+          fill: labelFill(reg.color, textColor),
           'font-size': 11,
           'font-weight': 600,
-          opacity: 0.95,
         });
         regLabel.textContent = reg.label;
         svg.appendChild(regLabel);
@@ -356,7 +375,7 @@ export function renderEvidenceChart(container, config) {
         x: xPos + dx,
         y: yOffset,
         'text-anchor': anchor,
-        fill: color,
+        fill: labelFill(color, textColor),
         'font-size': 11,
         'font-weight': 700,
       });
@@ -751,7 +770,7 @@ export function renderPercentileBand(container, config) {
 
   const p50Label = svgEl('text', {
     x: xScale(p50), y: bandY - 25,
-    'text-anchor': 'middle', fill: '#22c55e', 'font-size': 12, 'font-weight': 600,
+    'text-anchor': 'middle', fill: labelFill('#22c55e', textColor), 'font-size': 12, 'font-weight': 600,
   });
   p50Label.textContent = `50th: ${formatAxisLabel(p50)}`;
   svg.appendChild(p50Label);
@@ -801,7 +820,7 @@ export function renderPercentileBand(container, config) {
     if (share > 0.08) {
       const label = svgEl('text', {
         x: barX + barW / 2, y: barY + 14,
-        'text-anchor': 'middle', fill: 'white', 'font-size': 10, 'font-weight': 600,
+        'text-anchor': 'middle', fill: pickOnColorText(color), 'font-size': 10, 'font-weight': 600,
       });
       label.textContent = `${(share * 100).toFixed(0)}%`;
       svg.appendChild(label);
@@ -821,7 +840,7 @@ export function renderPercentileBand(container, config) {
     }));
     const label = svgEl('text', {
       x: legendX + 14, y: legendY,
-      fill: isBaseline ? '#22c55e' : textColor,
+      fill: isBaseline ? labelFill('#22c55e', textColor) : textColor,
       'font-size': 10,
       'font-weight': isBaseline ? 600 : 400,
     });
@@ -942,7 +961,7 @@ export function renderConvergenceChart(container, config) {
 
   const refLabel = svgEl('text', {
     x: refEnd.x - 5, y: refEnd.y - 5,
-    'text-anchor': 'end', fill: '#22c55e', 'font-size': 11,
+    'text-anchor': 'end', fill: labelFill('#22c55e', textColor), 'font-size': 11,
   });
   refLabel.textContent = 'slope = -4 (O(h^4))';
   svg.appendChild(refLabel);

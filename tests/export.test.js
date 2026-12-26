@@ -211,7 +211,7 @@ describe('createJsonExport', () => {
     const json = createJsonExport({});
     const parsed = JSON.parse(json);
     assert.equal(parsed.format, 'equilibria-state');
-    assert.equal(parsed.version, '5.0.0');
+    assert.equal(parsed.version, '6.0.0');
   });
 
   test('includes timestamp', () => {

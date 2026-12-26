@@ -65,17 +65,34 @@ export function metricsToCsv(metrics, prefix = '') {
 }
 
 /**
+ * Recursively replace non-finite numbers (Infinity, -Infinity, NaN) with
+ * null so JSON exports never silently drop or misrepresent unstable
+ * values. The engine reports unstable queue metrics as null plus an
+ * explicit status string; this is a defensive net for any other path.
+ */
+function sanitizeForJson(value) {
+  if (typeof value === 'number') return isFinite(value) ? value : null;
+  if (Array.isArray(value)) return value.map(sanitizeForJson);
+  if (value !== null && typeof value === 'object') {
+    const out = {};
+    for (const [k, v] of Object.entries(value)) out[k] = sanitizeForJson(v);
+    return out;
+  }
+  return value;
+}
+
+/**
  * Create a reproducible JSON export with verification digest.
  * @param {object} state - full application state
  * @returns {string} JSON string
  */
 export function createJsonExport(state) {
-  const exportData = {
+  const exportData = sanitizeForJson({
     format: 'equilibria-state',
-    version: '5.0.0',
+    version: '6.0.0',
     timestamp: new Date().toISOString(),
     ...state,
-  };
+  });
 
   // Compute simple deterministic digest (FNV-1a hash)
   const jsonStr = JSON.stringify(exportData, null, 2);
@@ -153,11 +170,21 @@ export function generateDecisionBrief(modelResult, sensitivityResult, validation
   lines.push('| Metric | Value |');
   lines.push('|--------|-------|');
 
+  // Metrics that are null because the queue is unstable (utilization >= 1)
+  // render an explicit status instead of Infinity or a blank cell.
+  const UNSTABLE_METRIC_KEYS = new Set(['wqBaseMinutes', 'wqSurgeMinutes']);
+
   for (const [key, value] of Object.entries(m)) {
-    if (typeof value === 'number') {
+    if (typeof value === 'number' && !isFinite(value)) {
+      lines.push(`| ${formatMetricName(key)} | Unstable (utilization >= 1) |`);
+    } else if (typeof value === 'number') {
       lines.push(`| ${formatMetricName(key)} | ${formatNumber(value)} |`);
     } else if (typeof value === 'boolean') {
       lines.push(`| ${formatMetricName(key)} | ${value ? 'Yes' : 'No'} |`);
+    } else if (typeof value === 'string') {
+      lines.push(`| ${formatMetricName(key)} | ${value} |`);
+    } else if (value === null && UNSTABLE_METRIC_KEYS.has(key)) {
+      lines.push(`| ${formatMetricName(key)} | Unstable (utilization >= 1) |`);
     }
   }
 
@@ -227,7 +254,10 @@ export function generateDecisionBrief(modelResult, sensitivityResult, validation
         const marginStr = typeof f.marginAtFlip === 'number'
           ? ` (baseline margin at stake: $${formatNumber(f.marginAtFlip)} ${flipBenefitUnits})`
           : '';
-        lines.push(`- **${paramLabel} = ${f.value.toFixed(4)}${paramUnits}**: **${fromName}** -> **${toName}**${marginStr}`);
+        // fromPolicy/toPolicy are stored in increasing-parameter order, so
+        // annotate below/above explicitly to keep the brief consistent with
+        // the Decision Card and verdict banner direction wording.
+        lines.push(`- **${paramLabel} = ${f.value.toFixed(4)}${paramUnits}**: **${fromName}** below, **${toName}** above (transition as ${paramLabel} increases)${marginStr}`);
       }
     } else {
       lines.push(`**Exact flip threshold:** recommendation changes at ${ft.threshold?.toFixed(6)}`);

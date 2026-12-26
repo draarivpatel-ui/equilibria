@@ -3,7 +3,8 @@
  * Smooth, reversible spotlight tour that cycles across the bike-share
  * decision and flip threshold, the reservoir C-infinity logistic drought
  * tipping point, and the RK4 O(h^4) convergence validation. Next/Back/Done
- * controls plus Escape to exit cleanly, restoring the prior tab and scenario.
+ * controls plus Escape to exit cleanly, restoring the prior tab, scenario,
+ * and live slider overrides.
  */
 
 const STEPS = [
@@ -207,8 +208,13 @@ export function createWalkthrough(ctx) {
     popover.appendChild(controls);
 
     overlay.appendChild(ring);
-    overlay.appendChild(popover);
+    // The popover must be a direct child of body, not of the overlay: the
+    // spotlighted target sits at z-index 1002 above the dim overlay (1000),
+    // and a popover inside the overlay would render underneath the target,
+    // leaving the Next/Done/Exit buttons unclickable whenever the popover
+    // overlaps the spotlighted element.
     document.body.appendChild(overlay);
+    document.body.appendChild(popover);
 
     document.addEventListener('keydown', onKeydown);
     window.addEventListener('resize', position);
@@ -222,9 +228,15 @@ export function createWalkthrough(ctx) {
     lastFocus = document.activeElement;
     const activeTab = document.querySelector('.tab-btn.active');
     const scenarioSelect = document.getElementById('scenario-select');
+    const hostState = typeof ctx.getState === 'function' ? ctx.getState() : null;
     saved = {
       tab: activeTab ? activeTab.dataset.tab : 'decision',
       scenario: scenarioSelect ? scenarioSelect.value : 'bike-share',
+      // Preserve live slider overrides: the tour switches scenarios, which
+      // clears overrides, so they are restored verbatim on exit.
+      paramOverrides: hostState && hostState.paramOverrides
+        ? { ...hostState.paramOverrides }
+        : {},
     };
     buildDom();
     enterStep(0);
@@ -245,13 +257,20 @@ export function createWalkthrough(ctx) {
       overlay.remove();
       overlay = null;
       ring = null;
+    }
+    if (popover) {
+      popover.remove();
       popover = null;
     }
-    // Reversible: restore the tab and scenario the visitor had before.
+    // Reversible: restore the tab, scenario, and slider overrides the
+    // visitor had before the tour started.
     if (saved) {
       const scenarioSelect = document.getElementById('scenario-select');
       if (scenarioSelect && scenarioSelect.value !== saved.scenario) {
         ctx.loadScenario(saved.scenario);
+      }
+      if (typeof ctx.restoreParams === 'function') {
+        ctx.restoreParams(saved.paramOverrides || {});
       }
       ctx.showTab(saved.tab);
       saved = null;

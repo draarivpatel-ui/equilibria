@@ -43,7 +43,10 @@ Three contrasting real-world dynamical systems are implemented:
 - Responsive SVG charts with viewBox (no canvas, no Retina bugs)
 - Interactive 3-step "Show me" spotlight walkthrough (walkthrough.js) covering the bike-share decision, reservoir tipping point, and RK4 convergence validation
 - Live Scenario Parameters sliders on the Decision tab (params.js): three continuous per-scenario parameters with explicit labels, exact-unit readouts, keyboard access, and a Reset defaults button that restores the exact preset baselines (`r_crit = 0.8211`, `S_star = 480.75 AF`, `lambda_surge = 9.6/hr`, `rho_base = 0.75`) without mutating the preset defaults
-- Offline-first with service worker (equilibria-v5, prefix-scoped cleanup)
+- Honest edge-case copy: unstable queues (utilization >= 1) render "Unstable (utilization >= 1)" instead of Infinity in the Key Metrics card, Markdown brief, and JSON export; tied policies read "Tied: A and B (difference $0.00/day)"; flip transitions agree exactly across the verdict banner, Decision Card, summary, and exports (format.js)
+- WCAG AA chart labels: every chart text label resolves through dedicated per-theme `--chart-label-*` tokens verified at >= 4.5:1 against the chart background in both themes (chart-contrast.js); raw series colors are used for lines and swatches only
+- Sensitivity tab state separation (sensitivity-panel.js): the Decision tab's quick sensitivity payload and the full Sensitivity-tab analysis live in separate state fields, so slider moves mark the tab analysis stale (with a notice) instead of crashing the frontier Update button; re-running always uses the active merged parameters
+- Offline-first with service worker (equilibria-v6, prefix-scoped cleanup)
 
 ## Quick Start
 
@@ -89,6 +92,9 @@ equilibria-mathmodel/
 │       ├── verdict.js      # One-sentence verdict banner builder
 │       ├── walkthrough.js  # 3-step "Show me" spotlight walkthrough
 │       ├── params.js       # Scenario parameter slider definitions
+│       ├── format.js       # Number, currency, flip-transition formatters
+│       ├── chart-contrast.js # WCAG contrast math and label token map
+│       ├── sensitivity-panel.js # Quick vs full sensitivity payloads
 │       └── styles.css      # Light/dark theme styles
 ├── tests/
 │   ├── ode.test.js         # RK4, convergence, adaptive tests
@@ -97,6 +103,7 @@ equilibria-mathmodel/
 │   ├── export.test.js      # Export format tests
 │   ├── verdict.test.js     # Verdict banner and UX shell tests
 │   ├── scenario-params.test.js # Slider overrides, vendor scrub, ER cost verdict
+│   ├── v6-review-fixes.test.js # Unstable guards, flip direction, contrast, ties
 │   └── integration.test.js # End-to-end and compliance tests
 └── scripts/
     └── check.js            # Validation script (npm run check)
@@ -209,7 +216,7 @@ At defaults (`r_crit = 0.8211`), when `returnRate < r_crit`, network-wide steady
 npm test
 ```
 
-Runs 401 tests via `node --test` (401/401 passing), plus 197 static checks via `npm run check` (197/197 passing, 0 warnings, 0 errors). Covering:
+Runs 443 tests via `node --test` (443/443 passing), plus 238 static checks via `npm run check` (238/238 passing, 0 warnings, 0 errors). Covering:
 
 - RK4 single-step exactness (polynomial, exponential, harmonic)
 - Convergence order verification (O(h^4))
@@ -237,6 +244,11 @@ Runs 401 tests via `node --test` (401/401 passing), plus 197 static checks via `
 - Custom parameter overrides shift outcomes, cross the decision flip thresholds cleanly (bike-share 0.8614, ER 1.4936 and 2.8004), and never mutate the preset defaults; Reset restores the exact baseline numbers
 - Zero AI vendor names across all repository files, the HTML shell, and Markdown/JSON/CSV exports
 - Honest ER surge cost-minimization verdict copy (lowest daily cost with savings vs status quo)
+- Unstable ER queue guards: `numDoctors = 3` (rho_base = 1) and arrivalRate >= 2 x numDoctors render "Unstable (utilization >= 1)" in the UI, Markdown brief, and JSON (null plus explicit status string), never Infinity or NaN
+- Flip transition direction: "rises above" keeps the stored below-to-above order, "drops below" reverses it, so the Decision Card, summary, verdict banner, and Markdown brief agree exactly (ER 1.4936 drops below: Divert Non-Emergency -> Status Quo)
+- Sensitivity state separation: quick payload (no paramRanges) vs full tab payload (frontier + paramRanges) stay in separate state fields; frontier Update with unknown params returns null instead of crashing; recompute uses active merged slider parameters
+- WCAG AA chart label contrast: all seven `--chart-label-*` tokens score >= 4.5:1 against the chart background in both light and dark themes (computed ratios asserted in tests and in `npm run check`)
+- Tie wording: top-two policies within $0.01 read "Tied: A and B (difference $0.00/day)" instead of "wins right now, leading by $0.00"
 - Service worker cache scoping
 - Zero external URL compliance
 - Zero unseeded Math.random compliance

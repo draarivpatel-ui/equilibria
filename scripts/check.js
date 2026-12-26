@@ -234,6 +234,10 @@ check('Required Files', () => {
     'src/ui/charts.js',
     'src/ui/verdict.js',
     'src/ui/walkthrough.js',
+    'src/ui/params.js',
+    'src/ui/format.js',
+    'src/ui/chart-contrast.js',
+    'src/ui/sensitivity-panel.js',
     'src/ui/styles.css',
   ];
   for (const file of required) {
@@ -257,10 +261,10 @@ check('Service Worker', () => {
   }
   const content = readFileSync(path, 'utf-8');
 
-  if (content.includes('equilibria-v5')) {
-    pass('sw.js: cache name equilibria-v5');
+  if (content.includes('equilibria-v6')) {
+    pass('sw.js: cache name equilibria-v6');
   } else {
-    fail('sw.js: missing cache name equilibria-v5');
+    fail('sw.js: missing cache name equilibria-v6');
   }
 
   if (content.includes("startsWith('equilibria-')") || content.includes('startsWith(CACHE_PREFIX)')) {
@@ -457,6 +461,15 @@ check('WCAG AA Contrast', () => {
     ['danger', 'bg-primary'],
     ['danger', 'bg-secondary'],
     ['danger', 'bg-tertiary'],
+    // Chart text labels must meet 4.5:1 against the chart background
+    // (--bg-tertiary) in both themes; raw series colors are not used for text.
+    ['chart-label-amber', 'bg-tertiary'],
+    ['chart-label-green', 'bg-tertiary'],
+    ['chart-label-red', 'bg-tertiary'],
+    ['chart-label-blue', 'bg-tertiary'],
+    ['chart-label-neutral', 'bg-tertiary'],
+    ['chart-label-violet', 'bg-tertiary'],
+    ['chart-label-pink', 'bg-tertiary'],
   ];
   const graphicPairs = [
     ['chart-axis', 'bg-tertiary'],
