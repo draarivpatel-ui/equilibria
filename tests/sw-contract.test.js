@@ -236,12 +236,27 @@ function loadSW() {
 }
 
 function createFetchEvent(request, { waitUntilCalls = [] } = {}) {
+  let active = true;
   const event = {
     request,
-    respondWith: (promise) => { event._responsePromise = promise; },
-    waitUntil: (promise) => { waitUntilCalls.push(promise); },
+    respondWith: (promise) => {
+      if (!active) throw new Error('InvalidStateError: respondWith called after fetch dispatch');
+      event._responsePromise = promise;
+    },
+    waitUntil: (promise) => {
+      if (!active) throw new Error('InvalidStateError: waitUntil called after fetch dispatch');
+      waitUntilCalls.push(promise);
+    },
+    _endDispatch: () => { active = false; },
     _responsePromise: null,
   };
+  return event;
+}
+
+function dispatchFetch(env, request, waitUntilCalls = []) {
+  const event = createFetchEvent(request, { waitUntilCalls });
+  env.listeners.fetch(event);
+  event._endDispatch();
   return event;
 }
 
@@ -334,16 +349,17 @@ describe('SW Contract: Behavioral Checks', () => {
       url: `${ORIGIN}/src/ui/app.js`,
       mode: 'same-origin',
     };
-    const event = createFetchEvent(request, { waitUntilCalls });
-    env.listeners.fetch(event);
+    const event = dispatchFetch(env, request, waitUntilCalls);
+
+    assert.equal(waitUntilCalls.length, 1,
+      'event.waitUntil must be called synchronously before fetch dispatch returns');
 
     const response = await event._responsePromise;
     assert.ok(response, 'got a response');
 
-    await new Promise((r) => setTimeout(r, 10));
-
-    assert.ok(waitUntilCalls.length >= 1,
-      'event.waitUntil must have been called for the cache write');
+    await Promise.all(waitUntilCalls);
+    assert.ok(env.caches._stores.get('equilibria-v10').has(`${ORIGIN}/src/ui/app.js`),
+      'cacheWritePromise must settle only after cache.put writes to equilibria-v10');
   });
 
   test('navigation request is handled and returns a response', async () => {

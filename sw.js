@@ -64,29 +64,40 @@ self.addEventListener('fetch', (event) => {
   // Open the named cache once per fetch; every read and write stays in scope.
   const cachePromise = caches.open(CACHE_NAME);
 
+  // Register event.waitUntil synchronously during fetch dispatch (never inside
+  // a .then callback, which throws InvalidStateError in real browsers).
+  let settleCacheWrite;
+  const cacheWritePromise = new Promise((resolve) => {
+    settleCacheWrite = resolve;
+  });
+  event.waitUntil(cacheWritePromise);
+
   event.respondWith(
     cachePromise
       .then((cache) => cache.match(event.request, { ignoreSearch: true }))
       .then((cachedResponse) => {
         if (cachedResponse) {
+          settleCacheWrite();
           return cachedResponse;
         }
         return fetch(event.request)
           .then((networkResponse) => {
-            // Cache successful responses. Register the write with
-            // event.waitUntil synchronously (never inside a .then) so the
-            // worker stays alive until the put settles. A quota error must
+            // Cache successful responses while keeping the worker alive via the
+            // synchronously registered cacheWritePromise. A quota error must
             // never break serving the response, so swallow it.
             if (networkResponse.ok) {
               const responseClone = networkResponse.clone();
-              const cacheWritePromise = cachePromise
+              cachePromise
                 .then((cache) => cache.put(event.request, responseClone))
-                .catch(() => {});
-              event.waitUntil(cacheWritePromise);
+                .catch(() => {})
+                .then(settleCacheWrite, settleCacheWrite);
+            } else {
+              settleCacheWrite();
             }
             return networkResponse;
           })
           .catch(() => {
+            settleCacheWrite();
             // Offline fallback for navigation requests only
             if (event.request.mode === 'navigate') {
               return cachePromise.then((cache) =>
