@@ -43,11 +43,32 @@ export function buildVerdict(modelResult, sensitivityResult, meta = {}) {
     ? recommendation.netBenefit - runnerUp.netBenefit
     : recommendation.netBenefit;
 
-  let sentence = `${recommendation.name} wins right now`;
-  if (runnerUp) {
-    sentence += `, leading ${runnerUp.name} by ${formatMoney(margin)}${phrase}`;
+  // Honest framing: when every policy has negative net benefit the decision
+  // is cost minimization, not a "win". Phrase the verdict as the lowest-cost
+  // option and its savings versus the status quo instead of claiming a
+  // negative number "wins right now".
+  const allNegative = modelResult.policies.every(
+    (p) => typeof p.netBenefit === 'number' && p.netBenefit < 0
+  );
+
+  let sentence;
+  if (allNegative) {
+    const costWord = /year/i.test(benefitUnits) ? 'annual' : 'daily';
+    const statusQuo = modelResult.policies.find((p) => p.id === 'status-quo');
+    const savings = statusQuo && statusQuo.id !== recommendation.id
+      ? recommendation.netBenefit - statusQuo.netBenefit
+      : null;
+    sentence = `Lowest ${costWord} cost: ${recommendation.name}`;
+    if (savings !== null && savings > 0) {
+      sentence += ` (saves ${formatMoney(savings)}${phrase} vs ${statusQuo.name})`;
+    }
   } else {
-    sentence += ` by ${formatMoney(margin)}${phrase}`;
+    sentence = `${recommendation.name} wins right now`;
+    if (runnerUp) {
+      sentence += `, leading ${runnerUp.name} by ${formatMoney(margin)}${phrase}`;
+    } else {
+      sentence += ` by ${formatMoney(margin)}${phrase}`;
+    }
   }
 
   const ft = sensitivityResult && sensitivityResult.flipThreshold;

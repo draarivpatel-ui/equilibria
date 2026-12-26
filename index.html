@@ -86,6 +86,15 @@
         <div id="decision-summary" class="decision-summary"></div>
       </div>
 
+      <div id="scenario-params-panel" class="panel scenario-params-panel">
+        <div class="scenario-params-header">
+          <h3>Scenario Parameters</h3>
+          <button id="reset-params" class="btn btn-secondary" type="button">Reset defaults</button>
+        </div>
+        <p class="panel-note">What flips the recommendation? Move any slider to recompute the live model, verdict banner, flip thresholds, and charts. Reset defaults restores the exact preset baselines.</p>
+        <div id="scenario-params-grid" class="scenario-params-grid"></div>
+      </div>
+
       <div id="hero-evidence-panel" class="panel hidden">
         <h3 id="hero-evidence-title">Decision Evidence</h3>
         <div id="hero-evidence-grid" class="evidence-grid">
@@ -400,9 +409,9 @@
   </main>
 
   <footer class="app-footer">
-    <p>Equilibria v1.0.0 | Zero-dependency offline-first mathematical modeling</p>
+    <p>Equilibria v5.0.0 | Zero-dependency offline-first mathematical modeling</p>
     <p>Global Mathematical Modeling & Innovation Challenge (GIL) 2026</p>
-    <p class="ai-disclosure">AI coding assistance: Mistral Vibe / Gemini. Deterministic automated verification.</p>
+    <p class="ai-disclosure">Built with AI coding assistants. Deterministic automated verification.</p>
   </footer>
 
   <script type="module" src="src/ui/app.js"></script>

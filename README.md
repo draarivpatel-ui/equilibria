@@ -42,7 +42,8 @@ Three contrasting real-world dynamical systems are implemented:
 - Zero external URLs, zero CDNs, zero external fonts
 - Responsive SVG charts with viewBox (no canvas, no Retina bugs)
 - Interactive 3-step "Show me" spotlight walkthrough (walkthrough.js) covering the bike-share decision, reservoir tipping point, and RK4 convergence validation
-- Offline-first with service worker (equilibria-v4, prefix-scoped cleanup)
+- Live Scenario Parameters sliders on the Decision tab (params.js): three continuous per-scenario parameters with explicit labels, exact-unit readouts, keyboard access, and a Reset defaults button that restores the exact preset baselines (`r_crit = 0.8211`, `S_star = 480.75 AF`, `lambda_surge = 9.6/hr`, `rho_base = 0.75`) without mutating the preset defaults
+- Offline-first with service worker (equilibria-v5, prefix-scoped cleanup)
 
 ## Quick Start
 
@@ -87,6 +88,7 @@ equilibria-mathmodel/
 │       ├── charts.js       # SVG chart library
 │       ├── verdict.js      # One-sentence verdict banner builder
 │       ├── walkthrough.js  # 3-step "Show me" spotlight walkthrough
+│       ├── params.js       # Scenario parameter slider definitions
 │       └── styles.css      # Light/dark theme styles
 ├── tests/
 │   ├── ode.test.js         # RK4, convergence, adaptive tests
@@ -94,6 +96,7 @@ equilibria-mathmodel/
 │   ├── sensitivity.test.js # Sensitivity and validation tests
 │   ├── export.test.js      # Export format tests
 │   ├── verdict.test.js     # Verdict banner and UX shell tests
+│   ├── scenario-params.test.js # Slider overrides, vendor scrub, ER cost verdict
 │   └── integration.test.js # End-to-end and compliance tests
 └── scripts/
     └── check.js            # Validation script (npm run check)
@@ -206,7 +209,7 @@ At defaults (`r_crit = 0.8211`), when `returnRate < r_crit`, network-wide steady
 npm test
 ```
 
-Runs 382 tests via `node --test` (382/382 passing), plus 186 static checks via `npm run check` (186/186 passing). Covering:
+Runs 401 tests via `node --test` (401/401 passing), plus 197 static checks via `npm run check` (197/197 passing, 0 warnings, 0 errors). Covering:
 
 - RK4 single-step exactness (polynomial, exponential, harmonic)
 - Convergence order verification (O(h^4))
@@ -230,6 +233,10 @@ Runs 382 tests via `node --test` (382/382 passing), plus 186 static checks via `
 - CSV formula-injection escaping
 - JSON digest verification
 - Markdown brief generation
+- Scenario parameter slider definitions (3 per scenario, exact models.js parameter names, defaults in range)
+- Custom parameter overrides shift outcomes, cross the decision flip thresholds cleanly (bike-share 0.8614, ER 1.4936 and 2.8004), and never mutate the preset defaults; Reset restores the exact baseline numbers
+- Zero AI vendor names across all repository files, the HTML shell, and Markdown/JSON/CSV exports
+- Honest ER surge cost-minimization verdict copy (lowest daily cost with savings vs status quo)
 - Service worker cache scoping
 - Zero external URL compliance
 - Zero unseeded Math.random compliance

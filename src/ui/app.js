@@ -38,17 +38,19 @@ import {
 
 import { buildVerdict } from './verdict.js';
 import { createWalkthrough } from './walkthrough.js';
+import { SLIDER_DEFS, sliderReadout } from './params.js';
 
 // ============================================================================
 // STATE
 // ============================================================================
 
 const state = {
-  currentModel: 'bike-share',
+  currentModel: null,
   modelResult: null,
   sensitivityResult: null,
   validationResult: null,
   theme: 'dark',
+  paramOverrides: {},
 };
 
 // ============================================================================
@@ -166,17 +168,98 @@ function loadScenario(modelId) {
 }
 
 // ============================================================================
+// SCENARIO PARAMETERS (LIVE SLIDERS)
+// ============================================================================
+
+/**
+ * Effective parameters for the active scenario: preset defaults merged with
+ * live slider overrides. Never mutates the preset default objects, so
+ * Reset defaults restores the exact baseline numbers.
+ */
+function currentEffectiveParams() {
+  const defaults = MODEL_DEFAULTS[state.currentModel] || {};
+  return { ...defaults, ...state.paramOverrides };
+}
+
+function renderScenarioParams() {
+  const grid = document.getElementById('scenario-params-grid');
+  if (!grid) return;
+  const defs = SLIDER_DEFS[state.currentModel] || [];
+  const defaults = MODEL_DEFAULTS[state.currentModel] || {};
+  grid.innerHTML = '';
+
+  for (const def of defs) {
+    const value = state.paramOverrides[def.param] ?? defaults[def.param];
+    const modified = state.paramOverrides[def.param] !== undefined &&
+      Number(state.paramOverrides[def.param]) !== Number(defaults[def.param]);
+
+    const item = document.createElement('div');
+    item.className = 'scenario-param' + (modified ? ' modified' : '');
+    const inputId = `param-slider-${def.param}`;
+    const outputId = `param-value-${def.param}`;
+    item.innerHTML = `
+      <div class="scenario-param-head">
+        <label for="${inputId}">${escapeHtml(def.label)}</label>
+        <output id="${outputId}" for="${inputId}" class="scenario-param-value">${escapeHtml(sliderReadout(def, value))}</output>
+      </div>
+      <input type="range" id="${inputId}" class="scenario-param-slider"
+        min="${def.min}" max="${def.max}" step="${def.step}" value="${value}">
+    `;
+
+    const input = item.querySelector('input');
+    input.addEventListener('input', () => {
+      const next = Number(input.value);
+      if (next === Number(defaults[def.param])) {
+        delete state.paramOverrides[def.param];
+      } else {
+        state.paramOverrides[def.param] = next;
+      }
+      item.classList.toggle('modified', state.paramOverrides[def.param] !== undefined);
+      document.getElementById(outputId).textContent = sliderReadout(def, next);
+      scheduleSimulationRun();
+    });
+
+    grid.appendChild(item);
+  }
+}
+
+let paramRunTimer = null;
+
+/**
+ * Debounced re-run so dragging a slider stays responsive while every
+ * settled position recomputes the full live simulation.
+ */
+function scheduleSimulationRun() {
+  if (paramRunTimer !== null) clearTimeout(paramRunTimer);
+  paramRunTimer = setTimeout(() => {
+    paramRunTimer = null;
+    runSimulation();
+  }, 150);
+}
+
+function resetScenarioParams() {
+  state.paramOverrides = {};
+  renderScenarioParams();
+  runSimulation();
+}
+
+// ============================================================================
 // DECISION TAB
 // ============================================================================
 
 function runSimulation() {
   const modelId = document.getElementById('scenario-select').value;
-  state.currentModel = modelId;
+  if (modelId !== state.currentModel) {
+    state.currentModel = modelId;
+    state.paramOverrides = {};
+    renderScenarioParams();
+  }
   const runner = MODEL_RUNNERS[modelId];
-  state.modelResult = runner();
+  const params = currentEffectiveParams();
+  state.modelResult = runner(params);
 
   // Also run quick sensitivity for decision card and hero evidence chart
-  state.sensitivityResult = runQuickSensitivity(modelId);
+  state.sensitivityResult = runQuickSensitivity(modelId, params);
 
   renderDecisionCard();
   renderVerdictBanner();
@@ -191,9 +274,9 @@ function runSimulation() {
   document.getElementById('export-md').disabled = false;
 }
 
-function runQuickSensitivity(modelId) {
+function runQuickSensitivity(modelId, baseParams) {
   const runner = MODEL_RUNNERS[modelId];
-  const defaults = MODEL_DEFAULTS[modelId];
+  const defaults = baseParams ?? MODEL_DEFAULTS[modelId];
   const meta = MODEL_META[modelId];
 
   // Always rank Tornado and Monte Carlo on the recommended-policy net benefit
@@ -349,7 +432,7 @@ function renderHeroEvidenceChart() {
 
   const modelId = state.currentModel;
   const runner = MODEL_RUNNERS[modelId];
-  const defaults = MODEL_DEFAULTS[modelId];
+  const defaults = currentEffectiveParams();
   const meta = MODEL_META[modelId];
   const benefitUnits = result.units?.benefit || meta.benefitUnits;
   const ft = sens?.flipThreshold;
@@ -755,7 +838,7 @@ function runSensitivity() {
 
   const modelId = state.currentModel;
   const runner = MODEL_RUNNERS[modelId];
-  const defaults = MODEL_DEFAULTS[modelId];
+  const defaults = currentEffectiveParams();
   const meta = MODEL_META[modelId];
 
   // Rank Tornado and Monte Carlo on the recommended-policy decision metric
@@ -929,7 +1012,7 @@ function updateFrontier() {
 
   const modelId = state.currentModel;
   const runner = MODEL_RUNNERS[modelId];
-  const defaults = MODEL_DEFAULTS[modelId];
+  const defaults = currentEffectiveParams();
 
   const param1 = document.getElementById('frontier-param1').value;
   const param2 = document.getElementById('frontier-param2').value;
@@ -1085,6 +1168,7 @@ function init() {
 
   document.getElementById('theme-toggle').addEventListener('click', toggleTheme);
   document.getElementById('run-simulation').addEventListener('click', runSimulation);
+  document.getElementById('reset-params').addEventListener('click', resetScenarioParams);
   document.getElementById('run-validation').addEventListener('click', runValidation);
   document.getElementById('run-sensitivity').addEventListener('click', runSensitivity);
   document.getElementById('update-frontier').addEventListener('click', updateFrontier);

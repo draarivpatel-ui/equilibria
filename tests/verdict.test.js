@@ -72,9 +72,10 @@ describe('Verdict Banner: ER Surge Default Scenario', () => {
   };
   const verdict = buildVerdict(result, sensitivity, { benefitUnits: '$/day' });
 
-  test('names the winner and real margin', () => {
-    assert.ok(verdict.includes('Divert Non-Emergency wins right now'));
-    assert.ok(verdict.includes('$121.22/day'));
+  test('uses honest cost-minimization language when all policies have negative net benefit', () => {
+    assert.ok(verdict.includes('Lowest daily cost: Divert Non-Emergency'));
+    assert.ok(verdict.includes('saves $121.22/day vs Status Quo'));
+    assert.ok(!verdict.includes('wins right now'));
   });
 
   test('states the flip direction and value below the current parameter', () => {
@@ -225,11 +226,12 @@ describe('First-10-Seconds UX Shell', () => {
     assert.ok(!/<p[\s>]/.test(logoMatch[1]), 'no paragraph inside the logo block');
   });
 
-  test('sw.js uses equilibria-v4 and precaches the new UI modules', () => {
+  test('sw.js uses equilibria-v5 and precaches the new UI modules', () => {
     const sw = readFileSync(join(ROOT, 'sw.js'), 'utf-8');
-    assert.ok(sw.includes('equilibria-v4'));
+    assert.ok(sw.includes('equilibria-v5'));
     assert.ok(sw.includes("'./src/ui/verdict.js'"));
     assert.ok(sw.includes("'./src/ui/walkthrough.js'"));
+    assert.ok(sw.includes("'./src/ui/params.js'"));
   });
 
   test('every precached path exists on disk', () => {

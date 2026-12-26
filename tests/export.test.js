@@ -211,7 +211,7 @@ describe('createJsonExport', () => {
     const json = createJsonExport({});
     const parsed = JSON.parse(json);
     assert.equal(parsed.format, 'equilibria-state');
-    assert.equal(parsed.version, '1.0.0');
+    assert.equal(parsed.version, '5.0.0');
   });
 
   test('includes timestamp', () => {
@@ -350,9 +350,9 @@ describe('generateDecisionBrief', () => {
     assert.ok(md.includes('## Assumptions & Limitations'));
   });
 
-  test('includes AI disclosure', () => {
+  test('includes model-name-free AI disclosure', () => {
     const md = generateDecisionBrief(modelResult, sensitivityResult, validationResult);
-    assert.ok(md.includes('Mistral Vibe'));
+    assert.ok(md.includes('AI coding assistants'));
   });
 
   test('marks recommended policy in table', () => {

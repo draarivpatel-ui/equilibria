@@ -47,6 +47,7 @@ Inspired by the GIL featured prompt: *"What happens to a bike-share station when
 - Verified peakQueue > 0 and avgWaitMinutes > 0 under surge
 - Three-policy comparison on unified -(waitCost + policyCost) $/day basis: Status Quo vs. Divert Non-Emergency vs. Hire Extra Staff, all real re-simulations
 - Exact three-regime transitions detected by scan-plus-bisection findFlipThreshold: Status Quo -> Divert Non-Emergency at surgeMultiplier = 1.4936 ($121.22/day baseline margin) and Divert Non-Emergency -> Hire Extra Staff at surgeMultiplier = 2.8004 ($260.00/day baseline margin)
+- Honest cost-minimization verdict copy: because all three policies sit on a negative net benefit ($/day cost) basis, the verdict banner reads "Lowest daily cost: Divert Non-Emergency (saves $121.22/day vs Status Quo)" instead of claiming a negative number "wins right now"
 
 ### Contrasting Preset 2: Watershed Reservoir Drought Tipping Point
 
@@ -94,6 +95,7 @@ Inspired by the GIL featured prompt: *"What happens to a bike-share station when
 ### 4. Insight & Practical Relevance (15%)
 
 - **Decision Card at top:** Recommended Policy, Expected Net Benefit (with explicit $/day or $/year units), Decision Stability %, and structured Flip Threshold(s) with parameter name, units, direction, policy transitions, and dollar margin at stake.
+- **Live Scenario Parameters sliders:** Three continuous per-scenario parameters right on the Decision tab (bike-share: return rate, base departure rate, coupling strength; ER surge: surge multiplier, base arrival rate, staffing capacity; reservoir: mean inflow, base withdrawal, drought evaporation) with explicit labels, exact-unit live readouts, keyboard accessibility, and a Reset defaults button. Moving any slider immediately recomputes the simulation, verdict banner, flip thresholds, decision card, charts, and exports without mutating the preset defaults, so Reset restores the exact baselines (r_crit = 0.8211, S_star = 480.75 AF, lambda_surge = 9.6/hr, rho_base = 0.75).
 - **Hero Decision Evidence charts:** Publication-grade SVG charts right on the Decision Tab showing station collapse vs return rate (`r_crit` marker and shaded collapse regime) and policy net benefit frontiers with shaded winning-policy regimes.
 - **Actionable output:** Each scenario produces a specific, quantified recommendation.
 - **What-would-change analysis:** The 2D frontier and flip threshold directly answer "What would change your recommendation?"
@@ -102,10 +104,10 @@ Inspired by the GIL featured prompt: *"What happens to a bike-share station when
 
 - **High-contrast scientific UI:** Light/dark toggle, responsive SVG charts with viewBox.
 - **Zero external dependencies:** No CDNs, no external fonts, no unseeded Math.random.
-- **Offline-first:** Service worker with prefix-scoped cache cleanup (equilibria-v4).
+- **Offline-first:** Service worker with prefix-scoped cache cleanup (equilibria-v5).
 - **3-step Show me walkthrough:** Interactive spotlight tour of the bike-share decision, reservoir tipping point, and RK4 convergence validation.
 - **Reproducible exports:** CSV (with formula-injection escaping), JSON (with FNV-1a verification digest), and auto-generated Markdown Decision Evidence Brief.
-- **Comprehensive test suite:** 382 tests via node --test (382/382 passing), plus 186 static checks via npm run check.
+- **Comprehensive test suite:** 401 tests via node --test (401/401 passing), plus 197 static checks via npm run check (197/197 passing, 0 warnings, 0 errors).
 - **Automated compliance checks:** npm run check validates syntax, zero external URLs, zero unseeded Math.random, zero personal paths, zero em/en dashes, and more.
 
 ---
@@ -147,7 +149,7 @@ Inspired by the GIL featured prompt: *"What happens to a bike-share station when
 ## How to Run
 
 ```bash
-# Run the test suite (382 tests)
+# Run the test suite (401 tests)
 npm test
 
 # Run compliance checks
@@ -167,7 +169,7 @@ No build step. No npm install required. Zero dependencies.
 | File | Purpose |
 |------|---------|
 | index.html | Application shell with all tabs and panels |
-| sw.js | Service worker for offline-first caching (equilibria-v4) |
+| sw.js | Service worker for offline-first caching (equilibria-v5) |
 | src/engine/ode.js | RK4 integrator with adaptive step-halving |
 | src/engine/models.js | Three dynamical system models |
 | src/engine/sensitivity.js | Tornado, frontier, Monte Carlo, validation |
@@ -176,14 +178,16 @@ No build step. No npm install required. Zero dependencies.
 | src/ui/charts.js | SVG chart library (line, tornado, heatmap, band) |
 | src/ui/verdict.js | One-sentence verdict banner builder |
 | src/ui/walkthrough.js | 3-step Show me spotlight walkthrough |
+| src/ui/params.js | Scenario parameter slider definitions |
 | src/ui/styles.css | Light/dark theme styles |
 | tests/ode.test.js | RK4, convergence, adaptive tests |
 | tests/models.test.js | Model correctness tests |
 | tests/sensitivity.test.js | Sensitivity and validation tests |
 | tests/export.test.js | Export format tests |
 | tests/verdict.test.js | Verdict banner and UX shell tests |
+| tests/scenario-params.test.js | Slider overrides, vendor scrub, ER cost verdict tests |
 | tests/integration.test.js | End-to-end and compliance tests |
-| scripts/check.js | Compliance validation script (186 checks) |
+| scripts/check.js | Compliance validation script (197 checks) |
 
 ---
 
