@@ -149,23 +149,24 @@ describe('Custom Parameter Overrides Shift Outcomes', () => {
     assert.notEqual(low.metrics.netBenefitPerDay, base.metrics.netBenefitPerDay);
   });
 
-  test('ER surge multiplier override crosses both flip thresholds cleanly', () => {
+  test('ER surge multiplier override crosses the single genuine flip threshold cleanly', () => {
     const ft = findFlipThreshold(
       runERSimulation, ER_DEFAULTS, 'surgeMultiplier', 1.0, 3.0, 1e-6,
       { steps: 80, units: 'x baseline' }
     );
-    assert.equal(ft.flips.length, 2);
+    // P0-1 fix: only the genuine 1.4936 flip remains (fake 2.8004 flip eliminated)
+    assert.equal(ft.flips.length, 1);
     assert.equal(ft.flips[0].value.toFixed(4), '1.4936');
-    assert.equal(ft.flips[1].value.toFixed(4), '2.8004');
+    assert.equal(ft.flips[0].fromPolicy, 'status-quo');
+    assert.equal(ft.flips[0].toPolicy, 'divert-non-emergency');
 
     const low = runERSimulation({ surgeMultiplier: 1.2 });
     const mid = runERSimulation({ surgeMultiplier: 1.6 });
     const high = runERSimulation({ surgeMultiplier: 2.9 });
-    assert.equal(low.recommendation.id, ft.flips[0].fromPolicy);
     assert.equal(low.recommendation.id, 'status-quo');
     assert.equal(mid.recommendation.id, 'divert-non-emergency');
-    assert.equal(high.recommendation.id, ft.flips[1].toPolicy);
-    assert.equal(high.recommendation.id, 'extra-staff');
+    // Above the flip, Divert Non-Emergency still wins (no fake second flip to extra-staff)
+    assert.equal(high.recommendation.id, 'divert-non-emergency');
 
     // Staffing capacity override shifts the queue outcome
     const staffed = runERSimulation({ numDoctors: 6 });
@@ -311,12 +312,12 @@ describe('ER Surge Verdict Copy Uses Cost-Saving Language', () => {
 
   test('verdict phrases the recommendation as lowest daily cost with savings vs status quo', () => {
     assert.ok(verdict.includes('Lowest daily cost: Divert Non-Emergency'));
-    assert.ok(verdict.includes('saves $121.22/day vs Status Quo'));
+    assert.ok(verdict.includes('saves $121.22 per day vs Status Quo'));
     assert.ok(!verdict.includes('wins right now'));
   });
 
   test('verdict keeps the exact flip threshold sentence and ends with a period', () => {
-    assert.ok(verdict.includes('when surgeMultiplier drops below 1.4936'));
+    assert.ok(verdict.includes('when the surge multiplier drops below 1.4936'));
     assert.ok(verdict.includes('flips to Status Quo'));
     assert.ok(verdict.endsWith('.'));
   });
@@ -338,7 +339,7 @@ describe('ER Surge Verdict Copy Uses Cost-Saving Language', () => {
     };
     const v = buildVerdict(synthetic, null, {});
     assert.ok(v.includes('Lowest annual cost: Policy B'));
-    assert.ok(v.includes('saves $30.00/year vs Status Quo'));
+    assert.ok(v.includes('saves $30 per year vs Status Quo'));
     assert.ok(!v.includes('wins right now'));
   });
 
@@ -369,6 +370,6 @@ describe('ER Surge Verdict Copy Uses Cost-Saving Language', () => {
     };
     const v = buildVerdict(synthetic, null, {});
     assert.ok(v.includes('Policy A wins right now'));
-    assert.ok(v.includes('leading Policy B by $10.00/day'));
+    assert.ok(v.includes('leading Policy B by $10 per day'));
   });
 });

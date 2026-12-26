@@ -116,7 +116,7 @@ describe('Blocker 1: Unstable ER Queue Metrics Never Render Infinity', () => {
     const parsed = JSON.parse(json);
     assert.equal(parsed.metrics.wqBaseMinutes, null);
     assert.equal(parsed.metrics.wqBaseStatus, 'unstable');
-    assert.equal(parsed.version, '8.0.0');
+    assert.equal(parsed.version, '9.0.0');
   });
 
   test('JSON sanitizer converts any stray non-finite number to null', () => {
@@ -156,14 +156,16 @@ describe('Blocker 2: formatFlipTransition Direction Order', () => {
     const ft = { parameter: 'rate', units: 'ratio', currentValue: 5 };
     const formatted = formatFlipTransition(flip, ft, '$/day');
     assert.equal(formatted.direction, 'drops below');
-    assert.equal(formatted.text, 'rate drops below 3.0000 ratio: Policy B -> Policy A');
+    assert.equal(formatted.text, 'rate drops below 3.0000 ratio: switches from Policy B to Policy A');
+    assert.ok(!formatted.text.includes('->'));
   });
 
   test('rises above (current value below the flip) keeps the stored order', () => {
     const ft = { parameter: 'rate', units: 'ratio', currentValue: 1 };
     const formatted = formatFlipTransition(flip, ft, '$/day');
     assert.equal(formatted.direction, 'rises above');
-    assert.equal(formatted.text, 'rate rises above 3.0000 ratio: Policy A -> Policy B');
+    assert.equal(formatted.text, 'rate rises above 3.0000 ratio: switches from Policy A to Policy B');
+    assert.ok(!formatted.text.includes('->'));
   });
 
   test('ER defaults: Decision Card transition agrees with the verdict banner', () => {
@@ -177,25 +179,12 @@ describe('Blocker 2: formatFlipTransition Direction Order', () => {
 
     const formatted = formatFlipTransition(primary, ft, '$/day');
     assert.equal(formatted.direction, 'drops below');
-    // Current policy (above threshold) -> below-threshold policy
-    assert.ok(formatted.text.includes('Divert Non-Emergency -> Status Quo'));
+    // Current policy (above threshold) switches to below-threshold policy
+    assert.ok(formatted.text.includes('switches from Divert Non-Emergency to Status Quo'));
+    assert.ok(!formatted.text.includes('->'));
 
     const verdict = buildVerdict(result, { flipThreshold: ft }, { benefitUnits: '$/day' });
-    assert.ok(verdict.includes('flips to Status Quo when surgeMultiplier drops below 1.4936'));
-    // The banner's flip target is the card text's destination policy
-    assert.ok(formatted.text.endsWith('-> Status Quo'));
-  });
-
-  test('ER upper flip reads rises above with the correct order', () => {
-    const ft = findFlipThreshold(
-      runERSimulation, ER_DEFAULTS, 'surgeMultiplier', 1.0, 3.0, 1e-6,
-      { steps: 80, units: 'x baseline' }
-    );
-    const upper = ft.flips[1];
-    assert.equal(upper.value.toFixed(4), '2.8004');
-    const formatted = formatFlipTransition(upper, ft, '$/day');
-    assert.equal(formatted.direction, 'rises above');
-    assert.ok(formatted.text.includes('Divert Non-Emergency -> Hire Extra Staff'));
+    assert.ok(verdict.includes('flips to Status Quo when the surge multiplier drops below 1.4936'));
   });
 
   test('bike-share defaults: card and banner agree on rises above', () => {
@@ -206,10 +195,11 @@ describe('Blocker 2: formatFlipTransition Direction Order', () => {
     );
     const formatted = formatFlipTransition(ft.primaryFlip, ft, '$/day');
     assert.equal(formatted.direction, 'rises above');
-    assert.ok(formatted.text.includes('Targeted Rebalancing -> Status Quo'));
+    assert.ok(formatted.text.includes('switches from Targeted Rebalancing to Status Quo'));
+    assert.ok(!formatted.text.includes('->'));
 
     const verdict = buildVerdict(result, { flipThreshold: ft }, { benefitUnits: '$/day' });
-    assert.ok(verdict.includes('flips to Status Quo when returnRate rises above 0.8614'));
+    assert.ok(verdict.includes('flips to Status Quo when the return rate rises above 0.8614'));
   });
 
   test('Markdown brief annotates below/above instead of an ambiguous arrow', () => {
@@ -492,9 +482,9 @@ describe('Polish 6: Tied Policies Read as a Tie', () => {
     };
   }
 
-  test('exact tie reads Tied with a $0.00 difference, never wins language', () => {
+  test('exact tie reads Tied with a $0 difference, never wins language', () => {
     const v = buildVerdict(syntheticResult(100, 100), null, {});
-    assert.ok(v.includes('Tied: Policy A and Policy B (difference $0.00/day)'));
+    assert.ok(v.includes('Tied: Policy A and Policy B (difference $0 per day)'));
     assert.ok(!v.includes('wins right now'));
     assert.ok(!v.includes('leading'));
   });
@@ -502,19 +492,19 @@ describe('Polish 6: Tied Policies Read as a Tie', () => {
   test('sub-cent difference (within $0.01) still reads as a tie', () => {
     const v = buildVerdict(syntheticResult(100, 99.996), null, {});
     assert.ok(v.includes('Tied: Policy A and Policy B'));
-    assert.ok(v.includes('(difference $0.00/day)'));
+    assert.ok(v.includes('(difference $0 per day)'));
   });
 
   test('difference of $0.02 or more keeps the normal wins language', () => {
     const v = buildVerdict(syntheticResult(100, 99.98), null, {});
     assert.ok(v.includes('Policy A wins right now'));
-    assert.ok(v.includes('leading Policy B by $0.02/day'));
+    assert.ok(v.includes('leading Policy B by $0.02 per day'));
     assert.ok(!v.includes('Tied'));
   });
 
   test('tie wording scales to annual units', () => {
     const v = buildVerdict(syntheticResult(100, 100, '$/year'), null, {});
-    assert.ok(v.includes('(difference $0.00/year)'));
+    assert.ok(v.includes('(difference $0 per year)'));
   });
 
   test('all-negative tie reads Tied, not a $0.00 savings claim', () => {
@@ -552,16 +542,17 @@ describe('Polish 7 and Version Sync', () => {
     assert.ok(html.includes('id="sensitivity-stale-note"'));
   });
 
-  test('version strings are synced at 8.0.0 / equilibria-v8', () => {
+  test('version strings are synced at 9.0.0 / equilibria-v9', () => {
     const html = readRepo('index.html');
-    assert.ok(html.includes('Equilibria v8.0.0'));
+    assert.ok(html.includes('Equilibria v9.0.0'));
     const pkg = JSON.parse(readRepo('package.json'));
-    assert.equal(pkg.version, '8.0.0');
+    assert.equal(pkg.version, '9.0.0');
     const sw = readRepo('sw.js');
-    assert.ok(sw.includes('equilibria-v8'));
+    assert.ok(sw.includes('equilibria-v9'));
     assert.ok(!sw.includes('equilibria-v6'));
+    assert.ok(!sw.includes('equilibria-v8'));
     const exportJs = readRepo('src/engine/export.js');
-    assert.ok(exportJs.includes("version: '8.0.0'"));
+    assert.ok(exportJs.includes("version: '9.0.0'"));
   });
 
   test('new UI modules contain no em or en dashes', () => {

@@ -167,11 +167,11 @@
           <div class="model-eq">
             <p><strong>State:</strong> S(t) = storage (acre-feet), S &geq; 0 always</p>
             <p><strong>ODE:</strong> dS/dt = I(t) &minus; W(S) &minus; E(S)</p>
-            <p><strong>Zero-floor:</strong> W(S), E(S) scale to 0 as S &rarr; 0 via S/(S+k<sub>floor</sub>)</p>
+            <p><strong>Zero-floor:</strong> W(S), E(S) scale to 0 as S &rarr; 0 via 1&minus;exp(&minus;S/k<sub>floor</sub>)</p>
             <p><strong>Equilibrium:</strong> S<sub>star</sub> = S<sub>max</sub>&#183;((I&minus;W)/e<sub>0</sub>)<sup>1/&alpha;</sup></p>
             <p><strong>Thresholds:</strong> W<sub>depletion</sub> = I, W<sub>rationing</sub> = I &minus; e<sub>0</sub>&#183;(S<sub>ration</sub>/S<sub>max</sub>)<sup>&alpha;</sup></p>
           </div>
-          <p class="model-desc">Nonlinear storage-area evaporation ODE with smooth zero-floor protection (minStorage &geq; 0 always), exact unforced analytical equilibrium matching long-horizon RK4 (seasonalAmplitude = 0, 5000 days) to &lt; 1e-4 (measured ~3.33e-6 AF), and mass balance verified to ~1.02e-12 (&le; 2e-12) via RK4 augmented state.</p>
+          <p class="model-desc">Nonlinear storage-area evaporation ODE with smooth zero-floor protection (minStorage &geq; 0 always), exact unforced analytical equilibrium matching long-horizon RK4 (seasonalAmplitude = 0, 5000 days) to &lt; 1e-4 (measured ~2e-11 AF), and independent mass balance verified by integrating inflow, withdrawal, evaporation, and spill separately (~1e-11 AF residual).</p>
           <button class="btn btn-secondary load-model" data-model="reservoir">Load Model</button>
         </div>
       </div>
@@ -319,7 +319,7 @@
             <p><strong>Depletion threshold:</strong> W<sub>depletion</sub> = I (storage collapses to zero)</p>
             <p><strong>Rationing threshold:</strong> W<sub>rationing</sub> = I &minus; e<sub>0</sub>&#183;(S<sub>ration</sub>/S<sub>max</sub>)<sup>&alpha;</sup></p>
           </div>
-          <p>These are monotone power-law thresholds, not fold bifurcations. Under unforced steady-state conditions (seasonalAmplitude = 0, 5000-day horizon, dt = 0.5), RK4 matches the analytical equilibrium to &lt; 1e-4 (measured ~3.33e-6 AF), while the 365-day seasonally-forced trajectory deviates from the unforced steady state due to sinusoidal inflow forcing. Mass balance is verified to ~1.02e-12 (&le; 2e-12) using an RK4 augmented state variable that accumulates the net flux with the same RK4 weights as the state update.</p>
+          <p>These are monotone power-law thresholds, not fold bifurcations. Under unforced steady-state conditions (seasonalAmplitude = 0, 5000-day horizon, dt = 0.5), RK4 matches the analytical equilibrium to &lt; 1e-4 (measured ~2e-11 AF), while the 365-day seasonally-forced trajectory deviates from the unforced steady state due to sinusoidal inflow forcing. Mass balance is verified independently by integrating inflow, withdrawal, evaporation, and spill as separate augmented state variables (~1e-11 AF residual), so missing water cannot hide behind a shared net-flux accumulator.</p>
         </div>
       </div>
 
@@ -409,7 +409,7 @@
   </main>
 
   <footer class="app-footer">
-    <p>Equilibria v8.0.0 | Zero-dependency offline-first mathematical modeling</p>
+    <p>Equilibria v9.0.0 | Zero-dependency offline-first mathematical modeling</p>
     <p>Global Mathematical Modeling & Innovation Challenge (GIL) 2026</p>
     <p class="ai-disclosure">Built with AI coding assistants. Deterministic automated verification.</p>
   </footer>

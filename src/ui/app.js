@@ -37,9 +37,12 @@ import { createWalkthrough } from './walkthrough.js';
 import { SLIDER_DEFS, sliderReadout } from './params.js';
 import {
   formatNumber,
+  formatNumberHuman,
   formatSignedCurrency,
+  formatCurrency,
   formatMetricName,
   formatFlipTransition,
+  humanParamName,
 } from './format.js';
 import {
   SENSITIVITY_CONFIG,
@@ -343,12 +346,12 @@ function renderDecisionCard() {
   if (sens?.flipThreshold) {
     const ft = sens.flipThreshold;
     if (ft.noFlip || !ft.flips || ft.flips.length === 0) {
-      flipEl.textContent = `No flip across ${ft.parameter} [${ft.range.low}, ${ft.range.high}] ${ft.units}`;
+      flipEl.textContent = `No flip across ${humanParamName(ft.parameter)} [${ft.range.low}, ${ft.range.high}] ${ft.units}`;
     } else {
       const itemsHtml = ft.flips.map((f) => {
         const formatted = formatFlipTransition(f, ft, benefitUnits);
-        const detailStr = [formatted.marginStr, formatted.residualStr].filter(Boolean).join(', ');
-        return `<div class="flip-entry">${escapeHtml(formatted.text)} <span class="flip-margin">(${escapeHtml(detailStr)})${escapeHtml(formatted.verifiedStr)}</span></div>`;
+        const detailStr = formatted.marginStr;
+        return `<div class="flip-entry">${escapeHtml(formatted.text)}${detailStr ? ` <span class="flip-margin">(${escapeHtml(detailStr)})</span>` : ''}${escapeHtml(formatted.verifiedStr)}</div>`;
       }).join('');
       flipEl.innerHTML = `<div class="flip-list">${itemsHtml}</div>`;
     }
@@ -359,13 +362,13 @@ function renderDecisionCard() {
   const topParam = sens?.tornado?.rankings?.[0];
   let summaryText = `Recommended: ${result.recommendation.name} (${formatSignedCurrency(benefit, benefitUnits)}). ${result.recommendation.description}`;
   if (topParam) {
-    summaryText += ` Most sensitive to ${topParam.parameter} (recommended-policy swing: $${formatNumber(topParam.swing)} ${benefitUnits}).`;
+    summaryText += ` Most sensitive to ${humanParamName(topParam.parameter)} (recommended-policy swing: ${formatCurrency(topParam.swing, benefitUnits)}).`;
   }
   if (sens?.flipThreshold?.primaryFlip) {
     const pf = sens.flipThreshold.primaryFlip;
     const formatted = formatFlipTransition(pf, sens.flipThreshold, benefitUnits);
-    const detailParts = [formatted.marginStr, formatted.residualStr].filter(Boolean).join(', ');
-    summaryText += ` Nearest flip when ${formatted.text} (${detailParts})${formatted.verifiedStr}.`;
+    const detailParts = formatted.marginStr;
+    summaryText += ` Nearest flip when ${formatted.text}${detailParts ? ` (${detailParts})` : ''}${formatted.verifiedStr}.`;
   }
   summary.textContent = summaryText;
 }
@@ -440,7 +443,7 @@ function renderHeroEvidenceChart() {
 
   const flipMarkers = (ft?.flips ?? []).map(f => ({
     x: f.value,
-    label: `Flip: ${f.value.toFixed(3)}${typeof f.indifferenceResidual === 'number' ? ` (res $${formatNumber(f.indifferenceResidual)})` : ''}${f.verifiedContinuous === false ? ' [discontinuous]' : ''}`,
+    label: `Flip: ${f.value.toFixed(3)}${f.verifiedContinuous === false ? ' [discontinuous]' : ''}`,
     color: f.verifiedContinuous === false ? '#ef4444' : '#f59e0b',
     dashed: true,
   }));
@@ -486,7 +489,7 @@ function renderHeroEvidenceChart() {
       series: Object.values(policySeriesMap),
     });
   } else if (modelId === 'er-surge') {
-    titleEl.textContent = 'Decision Evidence: Three-Regime ER Policy Frontier vs Surge Multiplier';
+    titleEl.textContent = 'Decision Evidence: ER Policy Frontier vs Surge Multiplier';
     grid.classList.add('single-chart');
     c2.classList.add('hidden');
     c2.innerHTML = '';
@@ -554,7 +557,7 @@ function renderPolicyTable() {
       <td>${escapeHtml(policy.name)}</td>
       <td>${escapeHtml(policy.description)}</td>
       <td>${escapeHtml(formatSignedCurrency(policy.netBenefit, benefitUnits))}</td>
-      <td>$${escapeHtml(formatNumber(policy.cost))} ${escapeHtml(costUnits)}</td>
+      <td>${escapeHtml(formatCurrency(policy.cost, costUnits))}</td>
     `;
     tbody.appendChild(tr);
   }
@@ -662,13 +665,17 @@ function renderMetrics() {
   // Metrics that are null (or non-finite) because the queue is unstable
   // (utilization >= 1) render an explicit status instead of Infinity/NaN.
   const UNSTABLE_METRIC_KEYS = new Set(['wqBaseMinutes', 'wqSurgeMinutes']);
+  // Metrics that are null because the analytical comparison is not
+  // meaningful at the current parameters render "n/a".
+  const NA_METRIC_KEYS = new Set(['steadyStateEquilibriumError']);
 
   for (const [key, value] of Object.entries(result.metrics)) {
     if (SKIP_KEYS.has(key)) continue;
 
     const unstable = (value === null && UNSTABLE_METRIC_KEYS.has(key)) ||
       (typeof value === 'number' && !isFinite(value));
-    if (!unstable && typeof value !== 'number' && typeof value !== 'boolean') continue;
+    const notApplicable = value === null && NA_METRIC_KEYS.has(key);
+    if (!unstable && !notApplicable && typeof value !== 'number' && typeof value !== 'boolean') continue;
 
     const item = document.createElement('div');
     item.className = 'metric-item';
@@ -679,6 +686,9 @@ function renderMetrics() {
     if (unstable) {
       displayValue = 'Unstable (utilization >= 1)';
       className += ' bad';
+    } else if (notApplicable) {
+      displayValue = 'n/a';
+      className += ' good';
     } else if (typeof value === 'boolean') {
       displayValue = value ? 'Yes' : 'No';
       className += value ? ' good' : ' bad';
@@ -832,7 +842,7 @@ function renderSensitivityCharts() {
   // Tornado chart
   if (sens.tornado) {
     const tornadoData = sens.tornado.rankings.map(r => ({
-      label: r.parameter,
+      label: humanParamName(r.parameter),
       lowDelta: r.lowDelta,
       highDelta: r.highDelta,
       swing: r.swing,
@@ -851,8 +861,8 @@ function renderSensitivityCharts() {
       xValues: sens.frontier.param2Values,
       yValues: sens.frontier.param1Values,
       policies: sens.frontier.policies,
-      xLabel: sens.frontier.param2,
-      yLabel: sens.frontier.param1,
+      xLabel: humanParamName(sens.frontier.param2),
+      yLabel: humanParamName(sens.frontier.param1),
     });
 
     // Populate frontier param selects
@@ -874,9 +884,9 @@ function renderSensitivityCharts() {
 
     const stats = [
       { label: 'Flip Probability', value: (sens.monteCarlo.flipProbability * 100).toFixed(1) + '%' },
-      { label: `5th Percentile (${benefitUnits})`, value: '$' + formatNumber(sens.monteCarlo.percentiles.p5) },
-      { label: `50th Percentile (${benefitUnits})`, value: '$' + formatNumber(sens.monteCarlo.percentiles.p50) },
-      { label: `95th Percentile (${benefitUnits})`, value: '$' + formatNumber(sens.monteCarlo.percentiles.p95) },
+      { label: `5th Percentile (${benefitUnits})`, value: formatCurrency(sens.monteCarlo.percentiles.p5, benefitUnits) },
+      { label: `50th Percentile (${benefitUnits})`, value: formatCurrency(sens.monteCarlo.percentiles.p50, benefitUnits) },
+      { label: `95th Percentile (${benefitUnits})`, value: formatCurrency(sens.monteCarlo.percentiles.p95, benefitUnits) },
       { label: 'Samples', value: sens.monteCarlo.nSamples },
       { label: 'Seed', value: sens.monteCarlo.seed },
     ];
@@ -903,11 +913,11 @@ function populateFrontierSelects() {
   const params = Object.keys(sens.paramRanges);
 
   select1.innerHTML = params.map(p =>
-    `<option value="${p}" ${p === sens.frontierParam1 ? 'selected' : ''}>${p}</option>`
+    `<option value="${p}" ${p === sens.frontierParam1 ? 'selected' : ''}>${escapeHtml(humanParamName(p))}</option>`
   ).join('');
 
   select2.innerHTML = params.map(p =>
-    `<option value="${p}" ${p === sens.frontierParam2 ? 'selected' : ''}>${p}</option>`
+    `<option value="${p}" ${p === sens.frontierParam2 ? 'selected' : ''}>${escapeHtml(humanParamName(p))}</option>`
   ).join('');
 }
 
@@ -937,8 +947,8 @@ function updateFrontier() {
     xValues: frontier.param2Values,
     yValues: frontier.param1Values,
     policies: frontier.policies,
-    xLabel: frontier.param2,
-    yLabel: frontier.param1,
+    xLabel: humanParamName(frontier.param2),
+    yLabel: humanParamName(frontier.param1),
   });
 }
 

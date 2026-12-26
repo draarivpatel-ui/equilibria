@@ -6,7 +6,35 @@
  */
 
 /**
+ * Human-readable names for raw parameter keys, shown in all user-facing
+ * Decision copy instead of camelCase code identifiers.
+ */
+export const HUMAN_PARAM_NAMES = {
+  returnRate: 'the return rate',
+  baseDepartureRate: 'the base departure rate',
+  couplingStrength: 'the coupling strength',
+  surgeMultiplier: 'the surge multiplier',
+  baseArrivalRate: 'the base arrival rate',
+  numDoctors: 'the number of doctors',
+  baseInflow: 'the mean inflow',
+  baseWithdrawal: 'the base withdrawal',
+  evapCoeff: 'the evaporation rate',
+  evapExponent: 'the evaporation exponent',
+  serviceRate: 'the service rate',
+  lostTripPenalty: 'the lost trip penalty',
+  rebalancingCostPerBike: 'the rebalancing cost per bike',
+};
+
+/**
+ * Resolve a raw parameter key to its human-readable name.
+ */
+export function humanParamName(key) {
+  return HUMAN_PARAM_NAMES[key] || key;
+}
+
+/**
  * Format a number for compact display (k/M suffixes, fixed decimals).
+ * Used on chart axes and dense metric grids where space is tight.
  */
 export function formatNumber(n) {
   if (typeof n !== 'number') return String(n);
@@ -17,11 +45,42 @@ export function formatNumber(n) {
 }
 
 /**
- * Format a signed currency value with explicit units, e.g. "+$16.48 $/day".
+ * Format a number with thousands separators for human-readable prose.
+ */
+export function formatNumberHuman(n) {
+  if (typeof n !== 'number') return String(n);
+  return n.toLocaleString('en-US', { maximumFractionDigits: 2 });
+}
+
+/**
+ * Convert a units string like '$/day' or '$/year' to a spoken phrase.
+ */
+function unitsToPhrase(units) {
+  if (typeof units !== 'string' || units.length === 0) return '';
+  if (units === '$/day') return 'per day';
+  if (units === '$/year') return 'per year';
+  return units.startsWith('$') ? units.slice(1) : units;
+}
+
+/**
+ * Format a signed currency value as clean human prose, e.g.
+ * "+$1,259 per day" or "-$5,771,829 per year". Never produces a
+ * double-dollar string like "+$1.26k $/day".
  */
 export function formatSignedCurrency(val, units) {
   const sign = val >= 0 ? '+' : '-';
-  return `${sign}$${formatNumber(Math.abs(val))} ${units}`;
+  const phrase = unitsToPhrase(units);
+  const num = formatNumberHuman(Math.abs(val));
+  return phrase ? `${sign}$${num} ${phrase}` : `${sign}$${num}`;
+}
+
+/**
+ * Format a plain (unsigned) currency value as clean human prose.
+ */
+export function formatCurrency(val, units) {
+  const phrase = unitsToPhrase(units);
+  const num = formatNumberHuman(Math.abs(val));
+  return phrase ? `$${num} ${phrase}` : `$${num}`;
 }
 
 /**
@@ -37,25 +96,25 @@ export function formatMetricName(key) {
 
 /**
  * Format one decision-flip transition for the Decision Card and summary.
+ * Uses natural English ("switches from A to B") instead of code arrows,
+ * human parameter names instead of camelCase keys, and clean currency.
  *
  * findFlipThreshold stores fromPolicy/toPolicy as the transition seen when
  * the parameter INCREASES through the flip (below-threshold policy first,
  * above-threshold policy second). The live direction depends on where the
  * current parameter value sits relative to the flip:
  *   - current value below the flip ("rises above"): the stored order is the
- *     live transition (below-policy -> above-policy).
+ *     live transition (below-policy to above-policy).
  *   - current value above the flip ("drops below"): the live transition is
- *     reversed (above-policy -> below-policy), so the names are swapped.
- * This keeps the Decision Card, summary, and verdict banner in exact
- * agreement about which policy you move from and which you move to.
+ *     reversed (above-policy to below-policy), so the names are swapped.
  *
  * @param {object} flip single flip entry from findFlipThreshold
  * @param {object} ft full flip-threshold result (parameter, units, currentValue)
  * @param {string} benefitUnits e.g. '$/day'
- * @returns {{direction: string, text: string, marginStr: string, residualStr: string, verifiedStr: string}}
+ * @returns {{direction: string, text: string, marginStr: string, verifiedStr: string}}
  */
 export function formatFlipTransition(flip, ft, benefitUnits) {
-  const paramName = ft.parameter || 'parameter';
+  const paramName = humanParamName(ft.parameter || 'parameter');
   const paramUnits = ft.units ? ` ${ft.units}` : '';
   const cur = ft.currentValue;
   let direction = 'crosses';
@@ -67,17 +126,13 @@ export function formatFlipTransition(flip, ft, benefitUnits) {
   const fromName = direction === 'drops below' ? aboveName : belowName;
   const toName = direction === 'drops below' ? belowName : aboveName;
   const marginStr = typeof flip.marginAtFlip === 'number'
-    ? `$${formatNumber(flip.marginAtFlip)} ${benefitUnits} margin`
-    : '';
-  const residualStr = typeof flip.indifferenceResidual === 'number'
-    ? `residual $${formatNumber(flip.indifferenceResidual)}`
+    ? `${formatCurrency(flip.marginAtFlip, benefitUnits)} margin`
     : '';
   const verifiedStr = flip.verifiedContinuous === false ? ' (discontinuous)' : '';
   return {
     direction,
-    text: `${paramName} ${direction} ${flip.value.toFixed(4)}${paramUnits}: ${fromName} -> ${toName}`,
+    text: `${paramName} ${direction} ${flip.value.toFixed(4)}${paramUnits}: switches from ${fromName} to ${toName}`,
     marginStr,
-    residualStr,
     verifiedStr,
   };
 }

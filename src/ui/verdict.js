@@ -5,17 +5,18 @@
  * the exact parameter value where the decision flips. Never hardcoded.
  */
 
+import { humanParamName, formatNumberHuman } from './format.js';
+
 function formatMoney(value) {
-  const abs = Math.abs(value);
-  if (abs >= 1e6) return `$${(abs / 1e6).toFixed(2)}M`;
-  if (abs >= 1e3) return `$${(abs / 1e3).toFixed(2)}k`;
-  return `$${abs.toFixed(2)}`;
+  return `$${formatNumberHuman(Math.abs(value))}`;
 }
 
 function unitsPhrase(units) {
-  // '$/day' becomes '/day' so '$16.48' + '/day' reads as '$16.48/day'.
+  // '$/day' becomes ' per day' so '$16.48' + ' per day' reads naturally.
   if (typeof units !== 'string' || units.length === 0) return '';
-  return units.startsWith('$') ? units.slice(1) : ` ${units}`;
+  if (units === '$/day') return ' per day';
+  if (units === '$/year') return ' per year';
+  return units.startsWith('$') ? ` ${units.slice(1)}` : ` ${units}`;
 }
 
 /**
@@ -89,10 +90,12 @@ export function buildVerdict(modelResult, sensitivityResult, meta = {}) {
       ? (flip.toPolicyName || flip.toPolicy)
       : (flip.fromPolicyName || flip.fromPolicy);
     const paramUnits = ft.units ? ` ${ft.units}` : '';
-    sentence += `; the decision flips to ${flipWinner} when ${ft.parameter} ${direction} ${flip.value.toFixed(4)}${paramUnits}`;
+    const paramName = humanParamName(ft.parameter);
+    sentence += `; the decision flips to ${flipWinner} when ${paramName} ${direction} ${flip.value.toFixed(4)}${paramUnits}`;
   } else if (ft && ft.noFlip) {
+    const paramName = humanParamName(ft.parameter);
     const rangeStr = ft.range
-      ? ` across ${ft.parameter} ${ft.range.low} to ${ft.range.high}${ft.units ? ` ${ft.units}` : ''}`
+      ? ` across ${paramName} ${ft.range.low} to ${ft.range.high}${ft.units ? ` ${ft.units}` : ''}`
       : '';
     const thresholds = modelResult.metrics && modelResult.metrics.thresholds;
     if (thresholds && typeof thresholds.rationingWithdrawal === 'number') {

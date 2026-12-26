@@ -13,8 +13,8 @@ Equilibria is a flagship mathematical modeling web application that embodies the
 Three contrasting real-world dynamical systems are implemented:
 
 1. **Urban Bike-Share Rebalancing & Station Collapse Prevention**: Coupled heterogeneous 5-station nonlinear ODE with an origin-destination rider transfer matrix, smooth physical availability factors, explicit rebalancing transfers, and an exact network-total critical return-rate threshold (`r_crit = 0.8211`, where total fleet drift sums to zero while individual asymmetric stations still gain or lose bikes) with non-vacuous policy flips across `returnRate` in `[0.3, 1.2]` (`$/day`).
-2. **Hospital ER Triage Queue Under Surge**: M/M/c Erlang-C steady-state validation (baseline `rho = 0.75 < 1`) with transient fluid ODE surge trajectory (`lambda_surge = 9.6/hr > capacity = 8.0/hr`) and three-regime re-simulated policy comparison (`Status Quo -> Divert Non-Emergency -> Hire Extra Staff` on a unified `-(waitCost + policyCost)` `$/day` basis).
-3. **Watershed Reservoir Drought Tipping Point**: Nonlinear storage-area evaporation ODE with smooth zero-floor protection, C-infinity logistic drought rationing trigger (zero chattering under fixed-step RK4), exact unforced analytical equilibrium (`seasonalAmplitude = 0`, 5000-day steady state), separate 365-day seasonal transient deviation reporting, and critical depletion/rationing thresholds (`$/year`).
+2. **Hospital ER Triage Queue Under Surge**: M/M/c Erlang-C steady-state validation (baseline `rho = 0.75 < 1`) with transient fluid ODE surge trajectory (`lambda_surge = 9.6/hr > capacity = 8.0/hr`) and two-regime re-simulated policy comparison (`Status Quo` vs `Divert Non-Emergency` on a unified `-(waitCost + policyCost)` `$/day` basis; Hire Extra Staff puts extra doctors on duty only during the 4-hour surge window at `- $362.08/day`).
+3. **Watershed Reservoir Drought Tipping Point**: Nonlinear storage-area evaporation ODE with smooth zero-floor protection (`1 - exp(-S/kFloor)`, `kFloor = 15 AF`), C-infinity logistic drought rationing trigger (zero chattering under fixed-step RK4), exact unforced analytical equilibrium (`seasonalAmplitude = 0`, 5000-day steady state), separate 365-day seasonal transient deviation reporting, a genuine policy tipping point at `W ~ 47.03 AF/day` (`Status Quo` to `Trigger-Based Rationing`), and critical depletion/rationing thresholds (`$/year`).
 
 ## Features
 
@@ -33,7 +33,7 @@ Three contrasting real-world dynamical systems are implemented:
 - Tornado chart ranking parameters by swing on recommended-policy net benefit
 - 2D decision-flip frontier heatmap showing exact policy boundary curves
 - Monte Carlo recommendation stability with LHS stratified sampling (including clamped Acklam inverse-normal CDF), 5th/50th/95th percentile bands, and flip probability
-- Conservation invariant residuals (mass balance ~1.02e-12, <= 2e-12; energy drift ~2.07e-14)
+- Conservation invariant residuals (independent mass balance ~1e-11 AF via separate inflow/withdrawal/evap/spill integration; energy drift ~2.07e-14)
 
 ### User Interface
 
@@ -47,7 +47,7 @@ Three contrasting real-world dynamical systems are implemented:
 - WCAG AA chart labels: every chart text label resolves through dedicated per-theme `--chart-label-*` tokens verified at >= 4.5:1 against the chart background in both themes (chart-contrast.js); raw series colors are used for lines and swatches only
 - WCAG 1.4.11 form-control borders: every interactive control boundary (selects, buttons, clickable demo cards, slider thumb) resolves through a dedicated `--control-border` token verified at >= 3.2:1 against all background surfaces in both themes, and mobile touch targets stay >= 44px tall at the 640px breakpoint
 - Sensitivity tab state separation (sensitivity-panel.js): the Decision tab's quick sensitivity payload and the full Sensitivity-tab analysis live in separate state fields, so slider moves mark the tab analysis stale (with a notice) instead of crashing the frontier Update button; re-running always uses the active merged parameters
-- Offline-first with service worker (equilibria-v8, prefix-scoped cleanup)
+- Offline-first with service worker (equilibria-v9, prefix-scoped cleanup)
 
 ## Quick Start
 
@@ -106,6 +106,7 @@ equilibria-mathmodel/
 │   ├── scenario-params.test.js # Slider overrides, vendor scrub, ER cost verdict
 │   ├── v6-review-fixes.test.js # Unstable guards, flip direction, contrast, ties
 │   ├── v7-accessibility-fixes.test.js # Control-border contrast, 44px touch targets, v7 sync
+│   ├── v9-release-fixes.test.js # Part B human-copy guards, no double-dollar/camelCase/arrows/residual
 │   └── integration.test.js # End-to-end and compliance tests
 └── scripts/
     └── check.js            # Validation script (npm run check)
@@ -146,8 +147,8 @@ For the power-law evaporation model E(S) = e0 * (S/S_max)^alpha with smooth zero
 
 ```
 dS/dt = I(t) - W(S) - E(S)
-W(S) = baseWithdrawal * rationFactor(S) * S/(S + kFloor)       (smooth zero-floor)
-E(S) = e0 * (S/S_max)^alpha * S/(S + kFloor)
+W(S) = baseWithdrawal * rationFactor(S) * (1 - exp(-S/kFloor))  (smooth zero-floor, kFloor = 15 AF)
+E(S) = e0 * (S/S_max)^alpha * (1 - exp(-S/kFloor))
 ```
 
 C-infinity logistic drought rationing trigger (zero chattering under fixed-step RK4):
@@ -184,7 +185,7 @@ W_depletion = I_mean                                            (storage collaps
 W_rationing = I_mean - e0 * (S_ration/S_max)^alpha             (equilibrium below rationing threshold)
 ```
 
-Under unforced steady-state conditions (`seasonalAmplitude = 0`, 5000-day horizon, `dt = 0.5`), RK4 matches the analytical equilibrium (`480.75 AF`) to `< 1e-4` (measured `~3.33e-6 AF`). Under the default 365-day seasonal run (`seasonalAmplitude = 0.3`), the UI separately reports the 365-day seasonal transient deviation (`~302.69 AF`) alongside the unforced steady-state validation residual. Mass balance is verified to `~1.02e-12` (`<= 2e-12`) using an RK4 augmented state variable.
+Under unforced steady-state conditions (`seasonalAmplitude = 0`, 5000-day horizon, `dt = 0.5`), RK4 matches the analytical equilibrium (`480.75 AF`) to `< 1e-4` (measured `~2e-11 AF`). Under the default 365-day seasonal run (`seasonalAmplitude = 0.3`), the UI separately reports the 365-day seasonal transient deviation alongside the unforced steady-state validation residual. Mass balance is verified independently (~`1e-11 AF` residual) by integrating inflow, withdrawal, evaporation, and spill as separate augmented state variables, so missing water cannot hide behind a shared net-flux accumulator.
 
 ### Bike-Share Coupled Network & Critical Return Rate
 
@@ -218,7 +219,7 @@ At defaults (`r_crit = 0.8211`), `r_crit` is the **network-total mass-balance th
 npm test
 ```
 
-Runs 465 tests via `node --test` (465/465 passing), plus 253 static checks via `npm run check` (253/253 passing, 0 warnings, 0 errors). Covering:
+Runs 488 tests via `node --test` (488/488 passing), plus 258 static checks via `npm run check` (258/258 passing, 0 warnings, 0 errors). Covering:
 
 - RK4 single-step exactness (polynomial, exponential, harmonic)
 - Convergence order verification (O(h^4))
@@ -231,10 +232,10 @@ Runs 465 tests via `node --test` (465/465 passing), plus 253 static checks via `
 - ER surge peakQueue > 0 and avgWaitMinutes > 0 regression tests
 - Reservoir minStorage >= 0 under extreme drought regression tests
 - Reservoir smooth trigger continuity: zero chattering jumps across W in [25, 45], resolution-independent flip count (steps=80 vs steps=240), C-infinity logistic ration factor verification
-- RK4 vs analytical equilibrium match under unforced steady state (`seasonalAmplitude = 0`, 5000 days: `< 1e-4`, measured `~3.33e-6 AF`)
-- Mass balance residual `~1.02e-12` (`<= 2e-12`, RK4 augmented state)
+- RK4 vs analytical equilibrium match under unforced steady state (`seasonalAmplitude = 0`, 5000 days: `< 1e-4`, measured `~2e-11 AF`)
+- Independent mass balance residual `~1e-11 AF` (separate inflow/withdrawal/evap/spill integration, catches injected discrepancies)
 - Inter-station coupling perturbation test and heterogeneous 5-station trajectories
-- Multi-regime scan-plus-bisection `findFlipThreshold` (3-regime ER transitions and non-vacuous bike-share flip)
+- Multi-regime scan-plus-bisection `findFlipThreshold` (two-regime ER transition at 1.4936, reservoir tipping point at W ~ 47.03, and non-vacuous bike-share flip)
 - Real re-simulated policy verification (zero hardcoded multipliers)
 - Tornado sensitivity rankings on recommended-policy net benefit
 - 2D decision-flip frontier boundaries
@@ -243,11 +244,11 @@ Runs 465 tests via `node --test` (465/465 passing), plus 253 static checks via `
 - JSON digest verification
 - Markdown brief generation
 - Scenario parameter slider definitions (3 per scenario, exact models.js parameter names, defaults in range)
-- Custom parameter overrides shift outcomes, cross the decision flip thresholds cleanly (bike-share 0.8614, ER 1.4936 and 2.8004), and never mutate the preset defaults; Reset restores the exact baseline numbers
+- Custom parameter overrides shift outcomes, cross the decision flip thresholds cleanly (bike-share 0.8614, ER 1.4936, reservoir W ~ 47.03), and never mutate the preset defaults; Reset restores the exact baseline numbers
 - Zero AI vendor names in runtime code, HTML shell, and Markdown/JSON/CSV exports, with explicit competition-required tool disclosure in README and Devpost docs
 - Honest ER surge cost-minimization verdict copy (lowest daily cost with savings vs status quo)
 - Unstable ER queue guards: `numDoctors = 3` (rho_base = 1) and arrivalRate >= 2 x numDoctors render "Unstable (utilization >= 1)" in the UI, Markdown brief, and JSON (null plus explicit status string), never Infinity or NaN
-- Flip transition direction: "rises above" keeps the stored below-to-above order, "drops below" reverses it, so the Decision Card, summary, verdict banner, and Markdown brief agree exactly (ER 1.4936 drops below: Divert Non-Emergency -> Status Quo)
+- Flip transition direction: "rises above" keeps the stored below-to-above order, "drops below" reverses it, so the Decision Card, summary, verdict banner, and Markdown brief agree exactly (ER 1.4936 drops below: switches from Divert Non-Emergency to Status Quo)
 - Sensitivity state separation: quick payload (no paramRanges) vs full tab payload (frontier + paramRanges) stay in separate state fields; frontier Update with unknown params returns null instead of crashing; recompute uses active merged slider parameters
 - WCAG AA chart label contrast: all seven `--chart-label-*` tokens score >= 4.5:1 against the chart background in both light and dark themes (computed ratios asserted in tests and in `npm run check`)
 - WCAG 1.4.11 form-control border contrast: `--control-border` scores >= 3.2:1 against `--bg-primary`, `--bg-secondary`, and `--bg-tertiary` in both themes, and the token is asserted on the `.btn`, `.scenario-selector select`, `.frontier-controls select`, and `.demo-step` rules (computed ratios asserted in tests and in `npm run check`)
@@ -294,7 +295,7 @@ All simulations are fully deterministic:
 
 ## AI Disclosure
 
-Claude Code, Codex, Gemini, and Mistral Vibe assisted with code architecture, implementation, test generation, and adversarial mathematical review under solo developer direction; the demo video uses synthesized narration. Every numerical solver, analytical identity, conservation residual, and policy comparison is implemented in deterministic local JavaScript and verified directly by the 465-test automated suite, 253 static compliance checks, and live browser checks.
+Claude Code, Codex, Gemini, and Mistral Vibe assisted with code architecture, implementation, test generation, and adversarial mathematical review under solo developer direction; the demo video uses synthesized narration. Every numerical solver, analytical identity, conservation residual, and policy comparison is implemented in deterministic local JavaScript and verified directly by the 488-test automated suite, 258 static compliance checks, and live browser checks.
 
 ## License
 

@@ -363,7 +363,7 @@ describe('findFlipThreshold', () => {
     assert.ok(result.primaryFlip.indifferenceResidual < 0.05);
   });
 
-  test('detects BOTH transitions in 3-regime ER surge map (status-quo -> divert -> extra-staff)', () => {
+  test('detects the single genuine transition in 2-regime ER surge map (status-quo -> divert)', () => {
     const result = findFlipThreshold(
       runERSimulation,
       { ...ER_DEFAULTS },
@@ -374,18 +374,14 @@ describe('findFlipThreshold', () => {
       { units: 'x baseline' }
     );
     assert.equal(result.noFlip, false);
-    assert.equal(result.flips.length, 2, `Expected 2 flips for 3-regime ER, got ${result.flips.length}`);
-    assert.equal(result.regimes.length, 3);
+    // P0-1 fix: only 1 genuine flip remains (fake 2.8004 flip eliminated)
+    assert.equal(result.flips.length, 1, `Expected 1 flip for 2-regime ER, got ${result.flips.length}`);
+    assert.equal(result.regimes.length, 2);
 
     assert.equal(result.flips[0].fromPolicy, 'status-quo');
     assert.equal(result.flips[0].toPolicy, 'divert-non-emergency');
     assert.ok(result.flips[0].value > 1.3 && result.flips[0].value < 1.7);
     assert.ok(result.flips[0].marginAtFlip > 0);
-
-    assert.equal(result.flips[1].fromPolicy, 'divert-non-emergency');
-    assert.equal(result.flips[1].toPolicy, 'extra-staff');
-    assert.ok(result.flips[1].value > 2.5 && result.flips[1].value < 3.0);
-    assert.ok(result.flips[1].marginAtFlip > 0);
   });
 
   test('reservoir smooth trigger: resolution-independent flips with verified continuity', () => {

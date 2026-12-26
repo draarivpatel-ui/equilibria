@@ -89,7 +89,7 @@ function sanitizeForJson(value) {
 export function createJsonExport(state) {
   const exportData = sanitizeForJson({
     format: 'equilibria-state',
-    version: '8.0.0',
+    version: '9.0.0',
     timestamp: new Date().toISOString(),
     ...state,
   });
@@ -173,6 +173,7 @@ export function generateDecisionBrief(modelResult, sensitivityResult, validation
   // Metrics that are null because the queue is unstable (utilization >= 1)
   // render an explicit status instead of Infinity or a blank cell.
   const UNSTABLE_METRIC_KEYS = new Set(['wqBaseMinutes', 'wqSurgeMinutes']);
+  const NA_METRIC_KEYS = new Set(['steadyStateEquilibriumError']);
 
   for (const [key, value] of Object.entries(m)) {
     if (typeof value === 'number' && !isFinite(value)) {
@@ -185,6 +186,8 @@ export function generateDecisionBrief(modelResult, sensitivityResult, validation
       lines.push(`| ${formatMetricName(key)} | ${value} |`);
     } else if (value === null && UNSTABLE_METRIC_KEYS.has(key)) {
       lines.push(`| ${formatMetricName(key)} | Unstable (utilization >= 1) |`);
+    } else if (value === null && NA_METRIC_KEYS.has(key)) {
+      lines.push(`| ${formatMetricName(key)} | n/a |`);
     }
   }
 

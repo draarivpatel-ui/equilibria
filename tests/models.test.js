@@ -16,6 +16,7 @@ import {
   erlangLq,
   erlangWq,
   erArrivalRate,
+  erDoctorsOnDuty,
   erDerivative,
   runERSimulation,
   computeERPolicies,
@@ -718,12 +719,18 @@ describe('reservoirFloorFactor', () => {
     assert.equal(reservoirFloorFactor(-10, 5), 0);
   });
 
-  test('returns S/(S+k) for S > 0', () => {
-    assert.ok(Math.abs(reservoirFloorFactor(10, 5) - 10 / 15) < 1e-10);
+  test('returns 1 - exp(-S/k) for S > 0', () => {
+    const expected = -Math.expm1(-10 / 5);
+    assert.ok(Math.abs(reservoirFloorFactor(10, 5) - expected) < 1e-10);
   });
 
   test('approaches 1 as S increases', () => {
     assert.ok(reservoirFloorFactor(1000, 5) > 0.99);
+  });
+
+  test('is conservative: floor at S=kFloor is ~0.63 (not ~0.5)', () => {
+    const atK = reservoirFloorFactor(15, 15);
+    assert.ok(atK > 0.6 && atK < 0.65, `floor at S=kFloor = ${atK}, expected ~0.632`);
   });
 });
 
@@ -914,10 +921,10 @@ describe('runReservoirSimulation', () => {
       `|S_rk4 (${numerical}) - S_analytical (${analytical})| = ${Math.abs(numerical - analytical)} should be < 1e-4`);
   });
 
-  test('mass balance residual < 1e-4 with Simpson rule (defect 5 regression)', () => {
+  test('mass balance residual < 1e-8 with independent flux integration (defect 5 regression)', () => {
     const result = runReservoirSimulation();
     const residual = checkReservoirMassBalance(result.trajectory, result.params);
-    assert.ok(residual < 1e-4, `Mass balance residual ${residual} should be < 1e-4`);
+    assert.ok(residual < 1e-8, `Mass balance residual ${residual} should be < 1e-8`);
   });
 
   test('three policies returned', () => {
@@ -1189,10 +1196,10 @@ describe('Reservoir smooth trigger: continuity regression tests', () => {
     assert.ok(err < 1e-4, `Steady-state error ${err} should be < 1e-4`);
   });
 
-  test('mass balance residual stays <= 2e-12 with smooth trigger', () => {
+  test('mass balance residual stays < 1e-8 with smooth trigger (independent flux integration)', () => {
     const result = runReservoirSimulation({ rationingEnabled: true });
     const residual = checkReservoirMassBalance(result.trajectory, result.params);
-    assert.ok(residual <= 2e-12, `Mass balance residual ${residual} should be <= 2e-12`);
+    assert.ok(residual < 1e-8, `Mass balance residual ${residual} should be < 1e-8`);
   });
 
   test('minStorage >= 0 always with smooth trigger', () => {
@@ -1223,15 +1230,136 @@ describe('checkBikeShareConservation', () => {
 });
 
 describe('checkReservoirMassBalance', () => {
-  test('mass balance residual is small with Simpson rule', () => {
+  test('mass balance residual is small with independent flux integration', () => {
     const result = runReservoirSimulation();
     const residual = checkReservoirMassBalance(result.trajectory, result.params);
-    assert.ok(residual < 1e-4, `Residual: ${residual}`);
+    assert.ok(residual < 1e-8, `Residual: ${residual}`);
   });
 
   test('returns a non-negative number', () => {
     const result = runReservoirSimulation();
     const residual = checkReservoirMassBalance(result.trajectory, result.params);
     assert.ok(residual >= 0);
+  });
+
+  test('catches an injected delivery discrepancy (independent verification)', () => {
+    const result = runReservoirSimulation();
+    // Tamper with the final cumulative withdrawal to simulate 500 AF of missing water
+    const tamperedWithdrawal = result.trajectory.cumWithdrawal.slice();
+    tamperedWithdrawal[tamperedWithdrawal.length - 1] += 500;
+    const tampered = {
+      ...result.trajectory,
+      cumWithdrawal: tamperedWithdrawal,
+    };
+    const residual = checkReservoirMassBalance(tampered, result.params);
+    assert.ok(residual > 100, `Tampered residual ${residual} should be > 100 (caught the 500 AF discrepancy)`);
+  });
+});
+
+// ============================================================================
+// V9 P0-1: ER SURGE-WINDOW-ONLY EXTRA STAFF REGRESSION TESTS
+// ============================================================================
+
+describe('v9 P0-1: erDoctorsOnDuty surge-window-only staffing', () => {
+  test('adds extra doctors ONLY inside [surgeStartHour, surgeEndHour)', () => {
+    const p = { ...ER_DEFAULTS, surgeExtraDoctors: 2 };
+    // Outside surge window: base doctors only
+    assert.equal(erDoctorsOnDuty(0, p), 4);
+    assert.equal(erDoctorsOnDuty(7.99, p), 4);
+    assert.equal(erDoctorsOnDuty(12, p), 4);
+    assert.equal(erDoctorsOnDuty(23, p), 4);
+    // Inside surge window [8, 12): base + extra
+    assert.equal(erDoctorsOnDuty(8, p), 6);
+    assert.equal(erDoctorsOnDuty(10, p), 6);
+    assert.equal(erDoctorsOnDuty(11.99, p), 6);
+  });
+
+  test('defaults to zero extra doctors when surgeExtraDoctors is unset', () => {
+    const p = { ...ER_DEFAULTS };
+    delete p.surgeExtraDoctors;
+    assert.equal(erDoctorsOnDuty(10, p), 4);
+  });
+
+  test('Hire Extra Staff daily cost is ~-$362.08/day (not a fake 24-hour staffing)', () => {
+    const policies = computeERPolicies({});
+    const es = policies.find(p => p.id === 'extra-staff');
+    // Cost = 2 doctors * 4 hours * $45/hr = $360, plus wait cost
+    assert.ok(Math.abs(es.cost - 360) < 1e-10, `Extra staff cost = ${es.cost}, expected 360`);
+    // Net benefit = -(waitCost + 360) should be approximately -$362.08/day
+    assert.ok(Math.abs(es.netBenefit - (-362.08)) < 1.0,
+      `Extra staff netBenefit = ${es.netBenefit}, expected ~-362.08`);
+  });
+
+  test('extra staff reduces peak queue only during the surge window', () => {
+    const sq = runERSimulation({ _skipPolicies: true });
+    const es = runERSimulation({ surgeExtraDoctors: 2, _skipPolicies: true });
+    // With extra doctors only during surge, the peak queue should still drop
+    assert.ok(es.metrics.peakQueue < sq.metrics.peakQueue,
+      `Extra staff peakQueue (${es.metrics.peakQueue}) should be < status quo (${sq.metrics.peakQueue})`);
+  });
+});
+
+// ============================================================================
+// V9 P0-2: RESERVOIR CONSERVATION AND TIPPING-POINT REGRESSION TESTS
+// ============================================================================
+
+describe('v9 P0-2: Reservoir conservation at W=70 and genuine tipping point', () => {
+  test('at W=70, total delivery never exceeds initialStorage + totalInflow', () => {
+    const result = runReservoirSimulation({ baseWithdrawal: 70, _skipPolicies: true });
+    const initialStorage = result.params.maxStorage * 0.7; // 700 AF
+    // Total inflow over 365 days with seasonal variation
+    const T = result.trajectory.t.length;
+    let totalInflow = 0;
+    for (let k = 0; k < T; k++) {
+      const dtK = k < T - 1 ? result.trajectory.t[k + 1] - result.trajectory.t[k] : result.params.dt;
+      const seasonalFactor = 1 + result.params.seasonalAmplitude * Math.sin(2 * Math.PI * result.trajectory.t[k] / 365);
+      totalInflow += result.params.baseInflow * seasonalFactor * dtK;
+    }
+    const maxAvailable = initialStorage + totalInflow;
+    assert.ok(result.metrics.totalWithdrawal <= maxAvailable + 1e-6,
+      `totalWithdrawal (${result.metrics.totalWithdrawal.toFixed(2)}) exceeds available water (${maxAvailable.toFixed(2)})`);
+  });
+
+  test('S* = 480.75 AF matches unforced RK4 to < 1e-4', () => {
+    const params = { seasonalAmplitude: 0, simDays: 5000, dt: 0.5, _skipPolicies: true };
+    const result = runReservoirSimulation(params);
+    const analytical = reservoirAnalyticalEquilibrium(params);
+    assert.ok(Math.abs(analytical - 480.75) < 0.01, `S* = ${analytical}, expected ~480.75`);
+    const numerical = result.metrics.finalStorage;
+    assert.ok(Math.abs(numerical - analytical) < 1e-4,
+      `|S_rk4 (${numerical}) - S_analytical (${analytical})| should be < 1e-4`);
+  });
+
+  test('steadyStateEquilibriumError is null when S* < 150 AF (floor dominates)', () => {
+    // W=48.5 pushes S* to ~135.72 AF, below 150 where the closed-form ignores the floor
+    const err = computeReservoirSteadyStateError({ baseWithdrawal: 48.5 });
+    assert.equal(err, null, 'Expected null when S* < 150 AF');
+  });
+
+  test('steadyStateEquilibriumError is a small number when S* >= 150 AF', () => {
+    const err = computeReservoirSteadyStateError({});
+    assert.ok(typeof err === 'number', 'Expected a number at defaults (S* = 480.75)');
+    assert.ok(err < 1e-4, `Expected < 1e-4, got ${err}`);
+  });
+
+  test('Status Quo still wins at defaults (~$5.77M vs ~$5.61M)', () => {
+    const result = runReservoirSimulation();
+    assert.equal(result.recommendation.id, 'status-quo');
+    const sq = result.policies.find(p => p.id === 'status-quo');
+    const tr = result.policies.find(p => p.id === 'trigger-based-rationing');
+    assert.ok(sq.netBenefit > tr.netBenefit, 'Status Quo should beat Trigger-Based Rationing at defaults');
+    assert.ok(Math.abs(sq.netBenefit - 5.77e6) < 0.1e6, `SQ netValue = ${sq.netBenefit}, expected ~$5.77M`);
+    assert.ok(Math.abs(tr.netBenefit - 5.61e6) < 0.1e6, `TR netValue = ${tr.netBenefit}, expected ~$5.61M`);
+  });
+
+  test('genuine tipping-point flip exists near W ~ 47.03 AF/day', () => {
+    // Below the flip: Status Quo wins
+    const below = runReservoirSimulation({ baseWithdrawal: 45 });
+    assert.equal(below.recommendation.id, 'status-quo',
+      `Expected status-quo at W=45, got ${below.recommendation.id}`);
+    // Above the flip: Trigger-Based Rationing wins
+    const above = runReservoirSimulation({ baseWithdrawal: 50 });
+    assert.equal(above.recommendation.id, 'trigger-based-rationing',
+      `Expected trigger-based-rationing at W=50, got ${above.recommendation.id}`);
   });
 });

@@ -479,6 +479,7 @@ export const ER_DEFAULTS = {
   dt: 0.05,
   waitThreshold: 30,          // minutes
   extraDoctors: 2,            // additional doctors for Hire Extra Staff policy
+  surgeExtraDoctors: 0,       // extra doctors on duty ONLY during the surge window (0 = status quo)
   extraStaffCostPerHour: 45.0,// $ per hour per extra doctor
   diversionFraction: 0.3,     // fraction of surge arrivals diverted
   diversionCostPerDay: 100.0, // $ daily cost of diversion/triage program
@@ -538,6 +539,17 @@ export function erArrivalRate(t, params) {
 }
 
 /**
+ * Doctors on duty at time t. Extra surge staff are present ONLY inside the
+ * [surgeStartHour, surgeEndHour) window, matching how the Hire Extra Staff
+ * policy is described and costed (2 doctors for 4 hours at $45/hr = $360/day).
+ */
+export function erDoctorsOnDuty(t, params) {
+  const p = { ...ER_DEFAULTS, ...params };
+  const h = t % 24;
+  return p.numDoctors + (h >= p.surgeStartHour && h < p.surgeEndHour ? (p.surgeExtraDoctors ?? 0) : 0);
+}
+
+/**
  * ER fluid ODE derivative.
  * State: [Q] where Q = number of patients in system (waiting + in service)
  * dQ/dt = lambda(t) - mu * min(Q, c)
@@ -547,7 +559,7 @@ export function erDerivative(t, y, params) {
   const rawQ = y[0];
   const Q = Math.max(0, rawQ);
   const lambda = erArrivalRate(t, p);
-  const c = p.numDoctors;
+  const c = erDoctorsOnDuty(t, p);
   const mu = p.serviceRate;
 
   let departureRate;
@@ -582,7 +594,7 @@ export function runERSimulation(params = {}) {
 
   for (let k = 0; k < T; k++) {
     const Q = Math.max(0, result.y[k][0]);
-    const queueLength = Math.max(0, Q - p.numDoctors);
+    const queueLength = Math.max(0, Q - erDoctorsOnDuty(result.t[k], p));
     const dtK = k < T - 1 ? result.t[k + 1] - result.t[k] : p.dt;
     totalWaitHours += queueLength * dtK;
     if (queueLength > peakQueue) peakQueue = queueLength;
@@ -658,10 +670,10 @@ export function computeERPolicies(params) {
   const statusQuo = runERSimulation({ ...p, _skipPolicies: true });
   const sqWaitCost = statusQuo.metrics.waitCostPerDay;
 
-  // Policy B: Hire Extra Staff (real re-simulation with more doctors)
+  // Policy B: Hire Extra Staff (extra doctors on duty ONLY during the surge window)
   const extraStaff = runERSimulation({
     ...p,
-    numDoctors: p.numDoctors + p.extraDoctors,
+    surgeExtraDoctors: p.extraDoctors,
     _skipPolicies: true,
   });
   const surgeHours = p.surgeEndHour - p.surgeStartHour;
@@ -744,7 +756,7 @@ export const RESERVOIR_DEFAULTS = {
   evapExponent: 1.5,         // nonlinear exponent alpha
   baseWithdrawal: 40,        // acre-feet/day
   seasonalAmplitude: 0.3,    // seasonal inflow variation amplitude (0 = constant)
-  kFloor: 1e-6,              // smooth zero-floor constant (negligible at equilibrium, prevents negative S)
+  kFloor: 15,                // smooth zero-floor constant (AF); conservative delivery near empty reservoir
   simDays: 365,
   dt: 0.5,
   rationingThreshold: 0.3,   // fraction of max storage
@@ -760,10 +772,13 @@ export const RESERVOIR_DEFAULTS = {
 
 /**
  * Smooth zero-floor factor: scales withdrawal/evaporation to 0 as S -> 0.
+ * Uses 1 - exp(-S/kFloor) so the floor is physically conservative: at
+ * S = kFloor the factor is ~0.63 (not ~0.5), and delivery never exceeds
+ * available storage plus inflow.
  */
 export function reservoirFloorFactor(S, kFloor) {
   if (S <= 0) return 0;
-  return S / (S + kFloor);
+  return -Math.expm1(-S / kFloor);
 }
 
 /**
@@ -948,6 +963,11 @@ export function computeReservoirSteadyStateError(params = {}) {
     recyclingEnabled: false,
   };
   const analyticalEq = reservoirAnalyticalEquilibrium(p);
+  // Below ~150 AF the closed-form equilibrium ignores the smooth floor
+  // (kFloor = 15 AF materially reduces withdrawal/evaporation there), so the
+  // analytical-vs-numerical comparison is not meaningful. Return null instead
+  // of a misleading large error.
+  if (analyticalEq < 150) return null;
   const simDays = Math.max(5000, p.simDays || 5000);
   const h = 0.5;
   const nSteps = Math.ceil(simDays / h);
@@ -982,15 +1002,36 @@ export function runReservoirSimulation(params = {}) {
   const f = (t, y) => reservoirDerivative(t, y, p);
 
   // Custom integration loop with post-step clamping to guarantee S >= 0.
-  // Augmented state: track cumulative flux M where dM/dt = dS/dt (net flux).
-  // This gives O(h^4) mass balance: deltaS == deltaM to machine precision.
+  // Track each mass flux component independently (inflow, withdrawal,
+  // evaporation, spill) using the same RK4 weights as the state update,
+  // so checkReservoirMassBalance can verify genuine conservation.
   const t = [0];
   const y = [y0.slice()];
-  const cumulativeFlux = [0]; // M(t) = integral of net flux
+  const cumInflow = [0];
+  const cumWithdrawal = [0];
+  const cumEvap = [0];
+  const cumSpill = [0];
   let tCur = 0;
   let yCur = y0.slice();
-  let mCur = 0;
+  let mInflow = 0;
+  let mWithdrawal = 0;
+  let mEvap = 0;
+  let mSpill = 0;
   const nSteps = Math.ceil(p.simDays / p.dt);
+
+  // Helper: compute individual flux components at (t, S)
+  const fluxAt = (tt, S) => {
+    const Sp = Math.max(0, Math.min(p.maxStorage, S));
+    const seasonalFactor = 1 + p.seasonalAmplitude * Math.sin(2 * Math.PI * tt / 365);
+    const inflow = p.baseInflow * seasonalFactor;
+    const floor = reservoirFloorFactor(Sp, p.kFloor);
+    let wRate = p.baseWithdrawal * reservoirRationFactor(Sp, p);
+    if (p.recyclingEnabled) wRate = wRate * (1 - p.recyclingCut);
+    const withdrawal = wRate * floor;
+    const storageFraction = Sp / p.maxStorage;
+    const evaporation = p.evapCoeff * Math.pow(storageFraction, p.evapExponent) * floor;
+    return { inflow, withdrawal, evaporation };
+  };
 
   for (let i = 0; i < nSteps; i++) {
     const hStep = Math.min(p.dt, p.simDays - tCur);
@@ -1006,20 +1047,34 @@ export function runReservoirSimulation(params = {}) {
     const k4 = f(tCur + hStep, y4);
 
     const dS = (hStep / 6) * (k1[0] + 2 * k2[0] + 2 * k3[0] + k4[0]);
-    yCur = [yCur[0] + dS];
-    // CRITICAL: clamp storage to [0, maxStorage] after every step
-    yCur = [Math.max(0, Math.min(p.maxStorage, yCur[0]))];
+    const S_unclamped = yCur[0] + dS;
+    const S_clamped = Math.max(0, Math.min(p.maxStorage, S_unclamped));
+    // Spill = water removed by the maxStorage clamp (positive when overflowing)
+    const spill = Math.max(0, S_unclamped - p.maxStorage);
+    // Floor catch = water added by the 0 clamp (should be ~0 for healthy sims)
+    const floorCatch = Math.max(0, -S_unclamped);
 
-    // Accumulate flux using the same RK4 weights (augmented state)
-    mCur += dS;
+    // Accumulate each flux with the same RK4 weights
+    const f1 = fluxAt(tCur, yCur[0]);
+    const f2 = fluxAt(tCur + 0.5 * hStep, y2[0]);
+    const f3 = fluxAt(tCur + 0.5 * hStep, y3[0]);
+    const f4 = fluxAt(tCur + hStep, y4[0]);
+    mInflow += (hStep / 6) * (f1.inflow + 2 * f2.inflow + 2 * f3.inflow + f4.inflow);
+    mWithdrawal += (hStep / 6) * (f1.withdrawal + 2 * f2.withdrawal + 2 * f3.withdrawal + f4.withdrawal);
+    mEvap += (hStep / 6) * (f1.evaporation + 2 * f2.evaporation + 2 * f3.evaporation + f4.evaporation);
+    mSpill += spill;
 
+    yCur = [S_clamped];
     tCur += hStep;
     t.push(tCur);
     y.push(yCur.slice());
-    cumulativeFlux.push(mCur);
+    cumInflow.push(mInflow);
+    cumWithdrawal.push(mWithdrawal);
+    cumEvap.push(mEvap);
+    cumSpill.push(mSpill + floorCatch);
   }
 
-  const result = { t, y, cumulativeFlux };
+  const result = { t, y, cumInflow, cumWithdrawal, cumEvap, cumSpill };
 
   // Compute metrics from trajectory
   const T = result.t.length;
@@ -1061,7 +1116,7 @@ export function runReservoirSimulation(params = {}) {
   const seasonalTransientDeviation = Math.abs(finalStorage - analyticalEq);
   let steadyStateEquilibriumError = null;
   if (p.seasonalAmplitude === 0 && !p.rationingEnabled && !p.recyclingEnabled) {
-    steadyStateEquilibriumError = seasonalTransientDeviation;
+    steadyStateEquilibriumError = analyticalEq >= 150 ? seasonalTransientDeviation : null;
   } else if (!_skipPolicies && !_skipSteadyStateCheck) {
     steadyStateEquilibriumError = computeReservoirSteadyStateError(p);
   }
@@ -1194,12 +1249,17 @@ export function checkBikeShareConservation(trajectory, params) {
 }
 
 /**
- * Check reservoir mass balance using RK4 augmented state variable.
- * The simulation tracks cumulative flux M(t) = integral of (inflow - outflow - evap)
- * using the same RK4 weights as the state update. The residual
- * |deltaS - deltaM| matches RK4 precision (< 1e-6).
+ * Check reservoir mass balance by independently comparing cumulative fluxes.
+ * The simulation tracks totalInflow, totalWithdrawal, totalEvap, and totalSpill
+ * as separate augmented state variables (each integrated with the same RK4
+ * weights as the state update). This function verifies:
  *
- * Falls back to Simpson's rule if cumulativeFlux is not available.
+ *   (S_end - S_start) === totalInflow - totalWithdrawal - totalEvap - totalSpill
+ *
+ * Returns the absolute conservation residual. Unlike the old augmented-net-flux
+ * approach (which added the same dS to both sides and could not catch missing
+ * water), this genuinely cross-checks independent flux totals against the
+ * storage change.
  */
 export function checkReservoirMassBalance(trajectory, params) {
   const p = { ...RESERVOIR_DEFAULTS, ...params };
@@ -1210,49 +1270,19 @@ export function checkReservoirMassBalance(trajectory, params) {
   const SFinal = Math.max(0, trajectory.y[T - 1][0]);
   const deltaS = SFinal - S0;
 
-  // Preferred: RK4 augmented state cumulative flux (O(h^4) consistent)
-  if (trajectory.cumulativeFlux && trajectory.cumulativeFlux.length === T) {
-    const deltaM = trajectory.cumulativeFlux[T - 1] - trajectory.cumulativeFlux[0];
-    return Math.abs(deltaS - deltaM);
+  // Independent flux totals tracked during integration
+  if (trajectory.cumInflow && trajectory.cumWithdrawal &&
+      trajectory.cumEvap && trajectory.cumSpill &&
+      trajectory.cumInflow.length === T) {
+    const totalInflow = trajectory.cumInflow[T - 1] - trajectory.cumInflow[0];
+    const totalWithdrawal = trajectory.cumWithdrawal[T - 1] - trajectory.cumWithdrawal[0];
+    const totalEvap = trajectory.cumEvap[T - 1] - trajectory.cumEvap[0];
+    const totalSpill = trajectory.cumSpill[T - 1] - trajectory.cumSpill[0];
+    const netFlux = totalInflow - totalWithdrawal - totalEvap - totalSpill;
+    return Math.abs(deltaS - netFlux);
   }
 
-  // Fallback: Simpson's rule on grid-point derivatives (O(h^4) accurate
-  // for smooth functions, but does not capture RK4 intermediate states)
-  let integratedFlux = 0;
-  const n = T - 1;
-
-  if (n % 2 === 0) {
-    const h = trajectory.t[1] - trajectory.t[0];
-    for (let k = 0; k <= n; k++) {
-      const tk = trajectory.t[k];
-      const Sk = Math.max(0, trajectory.y[k][0]);
-      const dS = reservoirDerivative(tk, [Sk], p)[0];
-      let weight;
-      if (k === 0 || k === n) weight = 1;
-      else if (k % 2 === 1) weight = 4;
-      else weight = 2;
-      integratedFlux += weight * dS;
-    }
-    integratedFlux *= h / 3;
-  } else {
-    const h = trajectory.t[1] - trajectory.t[0];
-    for (let k = 0; k <= n - 3; k++) {
-      const tk = trajectory.t[k];
-      const Sk = Math.max(0, trajectory.y[k][0]);
-      const dS = reservoirDerivative(tk, [Sk], p)[0];
-      let weight;
-      if (k === 0 || k === n - 3) weight = 1;
-      else if (k % 2 === 1) weight = 4;
-      else weight = 2;
-      integratedFlux += weight * dS;
-    }
-    integratedFlux *= h / 3;
-    const dS1 = reservoirDerivative(trajectory.t[n - 3], [Math.max(0, trajectory.y[n - 3][0])], p)[0];
-    const dS2 = reservoirDerivative(trajectory.t[n - 2], [Math.max(0, trajectory.y[n - 2][0])], p)[0];
-    const dS3 = reservoirDerivative(trajectory.t[n - 1], [Math.max(0, trajectory.y[n - 1][0])], p)[0];
-    const dS4 = reservoirDerivative(trajectory.t[n], [Math.max(0, trajectory.y[n][0])], p)[0];
-    integratedFlux += (3 * h / 8) * (dS1 + 3 * dS2 + 3 * dS3 + dS4);
-  }
-
-  return Math.abs(deltaS - integratedFlux);
+  // Fallback for trajectories without flux tracking: return a large residual
+  // to signal that mass balance could not be independently verified.
+  return Infinity;
 }

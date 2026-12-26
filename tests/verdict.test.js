@@ -45,18 +45,18 @@ describe('Verdict Banner: Bike-Share Default Scenario', () => {
     assert.ok(verdict.includes('Targeted Rebalancing wins right now'));
   });
 
-  test('states the real win margin in $/day', () => {
-    const sorted = [...result.policies].sort((a, b) => b.netBenefit - a.netBenefit);
-    const margin = sorted[0].netBenefit - sorted[1].netBenefit;
-    assert.ok(verdict.includes(`leading ${sorted[1].name} by $${margin.toFixed(2)}/day`));
-    assert.ok(verdict.includes('$16.48/day'));
+  test('states the real win margin in clean human currency', () => {
+    assert.ok(verdict.includes('leading Status Quo by $16.48 per day'));
+    assert.ok(!verdict.includes('$/day'));
+    assert.ok(!verdict.includes('$16.48/day'));
   });
 
-  test('states the exact flip parameter value from the sensitivity result', () => {
+  test('states the exact flip parameter value with a human-readable name', () => {
     const flip = sensitivity.flipThreshold.primaryFlip;
-    assert.ok(verdict.includes(`when returnRate rises above ${flip.value.toFixed(4)}`));
+    assert.ok(verdict.includes(`when the return rate rises above ${flip.value.toFixed(4)}`));
     assert.ok(verdict.includes('0.8614'));
     assert.ok(verdict.includes('flips to Status Quo'));
+    assert.ok(!verdict.includes('returnRate'));
   });
 
   test('contains no em or en dashes', () => {
@@ -74,13 +74,14 @@ describe('Verdict Banner: ER Surge Default Scenario', () => {
 
   test('uses honest cost-minimization language when all policies have negative net benefit', () => {
     assert.ok(verdict.includes('Lowest daily cost: Divert Non-Emergency'));
-    assert.ok(verdict.includes('saves $121.22/day vs Status Quo'));
+    assert.ok(verdict.includes('saves $121.22 per day vs Status Quo'));
     assert.ok(!verdict.includes('wins right now'));
   });
 
-  test('states the flip direction and value below the current parameter', () => {
-    assert.ok(verdict.includes('when surgeMultiplier drops below 1.4936'));
+  test('states the flip direction and value below the current parameter with human name', () => {
+    assert.ok(verdict.includes('when the surge multiplier drops below 1.4936'));
     assert.ok(verdict.includes('flips to Status Quo'));
+    assert.ok(!verdict.includes('surgeMultiplier'));
   });
 });
 
@@ -91,17 +92,16 @@ describe('Verdict Banner: Reservoir Default Scenario', () => {
   };
   const verdict = buildVerdict(result, sensitivity, { benefitUnits: '$/year' });
 
-  test('names the winner and real margin in $/year', () => {
+  test('names the winner and real margin in clean human currency', () => {
     assert.ok(verdict.includes('Status Quo wins right now'));
-    assert.ok(verdict.includes('leading Trigger-Based Rationing by $270.80k/year'));
+    assert.ok(verdict.includes('leading Trigger-Based Rationing by $155,205.97 per year'));
+    assert.ok(!verdict.includes('$/year'));
   });
 
-  test('reports the no-flip range and the computed rationing trigger', () => {
-    assert.ok(sensitivity.flipThreshold.noFlip);
-    assert.ok(verdict.includes('no policy flip occurs across baseWithdrawal 10 to 70 AF/day'));
-    const trigger = result.metrics.thresholds.rationingWithdrawal;
-    assert.ok(verdict.includes(`rationing trigger tips at ${trigger.toFixed(2)} AF/day`));
-    assert.ok(verdict.includes('45.07 AF/day'));
+  test('reports the genuine tipping-point flip at W ~ 47.03 AF/day', () => {
+    assert.ok(!sensitivity.flipThreshold.noFlip);
+    assert.ok(verdict.includes('the decision flips to Trigger-Based Rationing when the base withdrawal rises above 47.03'));
+    assert.ok(!verdict.includes('baseWithdrawal'));
   });
 });
 
@@ -124,7 +124,7 @@ describe('Verdict Banner: Edge Cases', () => {
       metrics: {},
     };
     const verdict = buildVerdict(result, null, {});
-    assert.ok(verdict.includes('Only Policy wins right now by $10.00/day'));
+    assert.ok(verdict.includes('Only Policy wins right now by $10 per day'));
     assert.ok(!verdict.includes('leading'));
   });
 
@@ -226,9 +226,9 @@ describe('First-10-Seconds UX Shell', () => {
     assert.ok(!/<p[\s>]/.test(logoMatch[1]), 'no paragraph inside the logo block');
   });
 
-  test('sw.js uses equilibria-v8 and precaches the new UI modules', () => {
+  test('sw.js uses equilibria-v9 and precaches the new UI modules', () => {
     const sw = readFileSync(join(ROOT, 'sw.js'), 'utf-8');
-    assert.ok(sw.includes('equilibria-v8'));
+    assert.ok(sw.includes('equilibria-v9'));
     assert.ok(sw.includes("'./src/ui/verdict.js'"));
     assert.ok(sw.includes("'./src/ui/walkthrough.js'"));
     assert.ok(sw.includes("'./src/ui/params.js'"));
