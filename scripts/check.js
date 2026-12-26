@@ -261,10 +261,10 @@ check('Service Worker', () => {
   }
   const content = readFileSync(path, 'utf-8');
 
-  if (content.includes('equilibria-v6')) {
-    pass('sw.js: cache name equilibria-v6');
+  if (content.includes('equilibria-v7')) {
+    pass('sw.js: cache name equilibria-v7');
   } else {
-    fail('sw.js: missing cache name equilibria-v6');
+    fail('sw.js: missing cache name equilibria-v7');
   }
 
   if (content.includes("startsWith('equilibria-')") || content.includes('startsWith(CACHE_PREFIX)')) {
@@ -521,6 +521,68 @@ check('WCAG AA Contrast', () => {
       } else {
         fail(`${theme.name}: white on --${solidVar} = ${ratio.toFixed(2)}:1 (below AA 4.5:1)`);
       }
+    }
+  }
+});
+
+// ============================================================================
+// 13b. FORM-CONTROL BORDER CONTRAST (WCAG 1.4.11)
+// ============================================================================
+
+check('Form-Control Border Contrast', () => {
+  // --control-border is the boundary token for every interactive control
+  // (selects, buttons, clickable cards). WCAG 1.4.11 requires >= 3:1
+  // against adjacent colors; this project enforces >= 3.2:1 against every
+  // background surface a control can sit on, in both themes, so the v6 P1
+  // finding (select borders at 1.23:1 light / 1.41:1 dark) can never
+  // regress. The token must also be referenced by the control rules
+  // themselves, not merely defined.
+  const cssPath = join(ROOT, 'src/ui/styles.css');
+  if (!existsSync(cssPath)) {
+    fail('styles.css: not found');
+    return;
+  }
+  const css = readFileSync(cssPath, 'utf-8');
+  const themes = [
+    { name: 'dark', vars: parseThemeVars(css, /:root\s*\{([\s\S]*?)\}/) },
+    { name: 'light', vars: parseThemeVars(css, /\[data-theme="light"\]\s*\{([\s\S]*?)\}/) },
+  ];
+  for (const theme of themes) {
+    if (!theme.vars) {
+      fail(`styles.css: ${theme.name} theme variables not found`);
+      continue;
+    }
+    const border = theme.vars['control-border'];
+    if (!border) {
+      fail(`${theme.name}: missing variable --control-border`);
+      continue;
+    }
+    for (const surface of ['bg-primary', 'bg-secondary', 'bg-tertiary']) {
+      const bg = theme.vars[surface];
+      if (!bg) {
+        fail(`${theme.name}: missing variable --${surface}`);
+        continue;
+      }
+      const ratio = contrastRatio(border, bg);
+      if (ratio >= 3.2) {
+        pass(`${theme.name}: --control-border on --${surface} = ${ratio.toFixed(2)}:1 (graphic >= 3.2:1)`);
+      } else {
+        fail(`${theme.name}: --control-border on --${surface} = ${ratio.toFixed(2)}:1 (below 3.2:1)`);
+      }
+    }
+  }
+  const controlRules = [
+    ['.btn', /\.btn\s*\{([^}]*)\}/],
+    ['.scenario-selector select', /\.scenario-selector\s+select\s*\{([^}]*)\}/],
+    ['.frontier-controls select', /\.frontier-controls\s+select\s*\{([^}]*)\}/],
+    ['.demo-step', /\.demo-step\s*\{([^}]*)\}/],
+  ];
+  for (const [name, regex] of controlRules) {
+    const m = css.match(regex);
+    if (m && m[1].includes('var(--control-border)')) {
+      pass(`styles.css: ${name} border uses var(--control-border)`);
+    } else {
+      fail(`styles.css: ${name} border does not use var(--control-border)`);
     }
   }
 });

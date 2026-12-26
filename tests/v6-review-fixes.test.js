@@ -116,7 +116,7 @@ describe('Blocker 1: Unstable ER Queue Metrics Never Render Infinity', () => {
     const parsed = JSON.parse(json);
     assert.equal(parsed.metrics.wqBaseMinutes, null);
     assert.equal(parsed.metrics.wqBaseStatus, 'unstable');
-    assert.equal(parsed.version, '6.0.0');
+    assert.equal(parsed.version, '7.0.0');
   });
 
   test('JSON sanitizer converts any stray non-finite number to null', () => {
@@ -552,16 +552,16 @@ describe('Polish 7 and Version Sync', () => {
     assert.ok(html.includes('id="sensitivity-stale-note"'));
   });
 
-  test('version strings are synced at 6.0.0 / equilibria-v6', () => {
+  test('version strings are synced at 7.0.0 / equilibria-v7', () => {
     const html = readRepo('index.html');
-    assert.ok(html.includes('Equilibria v6.0.0'));
+    assert.ok(html.includes('Equilibria v7.0.0'));
     const pkg = JSON.parse(readRepo('package.json'));
-    assert.equal(pkg.version, '6.0.0');
+    assert.equal(pkg.version, '7.0.0');
     const sw = readRepo('sw.js');
-    assert.ok(sw.includes('equilibria-v6'));
-    assert.ok(!sw.includes('equilibria-v5'));
+    assert.ok(sw.includes('equilibria-v7'));
+    assert.ok(!sw.includes('equilibria-v6'));
     const exportJs = readRepo('src/engine/export.js');
-    assert.ok(exportJs.includes("version: '6.0.0'"));
+    assert.ok(exportJs.includes("version: '7.0.0'"));
   });
 
   test('new UI modules contain no em or en dashes', () => {

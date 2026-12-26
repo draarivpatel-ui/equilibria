@@ -45,8 +45,9 @@ Three contrasting real-world dynamical systems are implemented:
 - Live Scenario Parameters sliders on the Decision tab (params.js): three continuous per-scenario parameters with explicit labels, exact-unit readouts, keyboard access, and a Reset defaults button that restores the exact preset baselines (`r_crit = 0.8211`, `S_star = 480.75 AF`, `lambda_surge = 9.6/hr`, `rho_base = 0.75`) without mutating the preset defaults
 - Honest edge-case copy: unstable queues (utilization >= 1) render "Unstable (utilization >= 1)" instead of Infinity in the Key Metrics card, Markdown brief, and JSON export; tied policies read "Tied: A and B (difference $0.00/day)"; flip transitions agree exactly across the verdict banner, Decision Card, summary, and exports (format.js)
 - WCAG AA chart labels: every chart text label resolves through dedicated per-theme `--chart-label-*` tokens verified at >= 4.5:1 against the chart background in both themes (chart-contrast.js); raw series colors are used for lines and swatches only
+- WCAG 1.4.11 form-control borders: every interactive control boundary (selects, buttons, clickable demo cards, slider thumb) resolves through a dedicated `--control-border` token verified at >= 3.2:1 against all background surfaces in both themes, and mobile touch targets stay >= 44px tall at the 640px breakpoint
 - Sensitivity tab state separation (sensitivity-panel.js): the Decision tab's quick sensitivity payload and the full Sensitivity-tab analysis live in separate state fields, so slider moves mark the tab analysis stale (with a notice) instead of crashing the frontier Update button; re-running always uses the active merged parameters
-- Offline-first with service worker (equilibria-v6, prefix-scoped cleanup)
+- Offline-first with service worker (equilibria-v7, prefix-scoped cleanup)
 
 ## Quick Start
 
@@ -104,6 +105,7 @@ equilibria-mathmodel/
 │   ├── verdict.test.js     # Verdict banner and UX shell tests
 │   ├── scenario-params.test.js # Slider overrides, vendor scrub, ER cost verdict
 │   ├── v6-review-fixes.test.js # Unstable guards, flip direction, contrast, ties
+│   ├── v7-accessibility-fixes.test.js # Control-border contrast, 44px touch targets, v7 sync
 │   └── integration.test.js # End-to-end and compliance tests
 └── scripts/
     └── check.js            # Validation script (npm run check)
@@ -216,7 +218,7 @@ At defaults (`r_crit = 0.8211`), when `returnRate < r_crit`, network-wide steady
 npm test
 ```
 
-Runs 443 tests via `node --test` (443/443 passing), plus 238 static checks via `npm run check` (238/238 passing, 0 warnings, 0 errors). Covering:
+Runs 464 tests via `node --test` (464/464 passing), plus 253 static checks via `npm run check` (253/253 passing, 0 warnings, 0 errors). Covering:
 
 - RK4 single-step exactness (polynomial, exponential, harmonic)
 - Convergence order verification (O(h^4))
@@ -248,6 +250,8 @@ Runs 443 tests via `node --test` (443/443 passing), plus 238 static checks via `
 - Flip transition direction: "rises above" keeps the stored below-to-above order, "drops below" reverses it, so the Decision Card, summary, verdict banner, and Markdown brief agree exactly (ER 1.4936 drops below: Divert Non-Emergency -> Status Quo)
 - Sensitivity state separation: quick payload (no paramRanges) vs full tab payload (frontier + paramRanges) stay in separate state fields; frontier Update with unknown params returns null instead of crashing; recompute uses active merged slider parameters
 - WCAG AA chart label contrast: all seven `--chart-label-*` tokens score >= 4.5:1 against the chart background in both light and dark themes (computed ratios asserted in tests and in `npm run check`)
+- WCAG 1.4.11 form-control border contrast: `--control-border` scores >= 3.2:1 against `--bg-primary`, `--bg-secondary`, and `--bg-tertiary` in both themes, and the token is asserted on the `.btn`, `.scenario-selector select`, `.frontier-controls select`, and `.demo-step` rules (computed ratios asserted in tests and in `npm run check`)
+- Mobile touch targets: the 640px breakpoint keeps buttons, icon buttons, tabs, selects, and the range slider at >= 44px hit height (asserted in tests)
 - Tie wording: top-two policies within $0.01 read "Tied: A and B (difference $0.00/day)" instead of "wins right now, leading by $0.00"
 - Service worker cache scoping
 - Zero external URL compliance
