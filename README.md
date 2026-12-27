@@ -4,7 +4,7 @@ Zero-dependency, offline-first mathematical modeling and decision analysis for t
 
 **Live Demo:** https://aariv.xyz/equilibria/
 **Repository:** https://github.com/draarivpatel-ui/equilibria
-**Video Walkthrough:** https://youtu.be/MZSFyKz0GSA
+**Video Walkthrough:** https://youtu.be/d1D5Q_lioH0
 
 ## Overview
 

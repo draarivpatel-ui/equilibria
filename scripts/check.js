@@ -85,7 +85,7 @@ check('Zero External URLs', () => {
     /https?:\/\/gil-math-modeling\.devpost\.com/, // competition URL in docs
     /https?:\/\/aariv\.xyz\/equilibria\//, // live demo URL in docs
     /https?:\/\/github\.com\/draarivpatel-ui\/equilibria/, // public repo URL in docs
-    /https?:\/\/youtu\.be\/MZSFyKz0GSA/, // demo video URL in docs
+    /https?:\/\/youtu\.be\/d1D5Q_lioH0/, // demo video URL in docs
   ];
 
   for (const file of files) {

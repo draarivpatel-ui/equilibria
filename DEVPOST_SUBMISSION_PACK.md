@@ -5,7 +5,7 @@
 **Tagline:** Model. Test. Decide.
 **Live Demo:** https://aariv.xyz/equilibria/
 **Repository:** https://github.com/draarivpatel-ui/equilibria
-**Video Walkthrough:** https://youtu.be/MZSFyKz0GSA
+**Video Walkthrough:** https://youtu.be/d1D5Q_lioH0
 
 ---
 
@@ -218,5 +218,5 @@ MIT License. Copyright (c) 2026 draarivpatel-ui.
 
 Live Demo: https://aariv.xyz/equilibria/
 Project repository: https://github.com/draarivpatel-ui/equilibria
-Video Walkthrough: https://youtu.be/MZSFyKz0GSA
+Video Walkthrough: https://youtu.be/d1D5Q_lioH0
 Developer: draarivpatel-ui
