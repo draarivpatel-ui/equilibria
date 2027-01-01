@@ -295,7 +295,7 @@ All simulations are fully deterministic:
 
 ## AI Disclosure
 
-Claude Code, Codex, Gemini, and Mistral Vibe assisted with code architecture, implementation, test generation, and adversarial mathematical review under solo developer direction; the demo video uses synthesized narration. Every numerical solver, analytical identity, conservation residual, and policy comparison is implemented in deterministic local JavaScript and verified directly by the 510-test automated suite, 263 static compliance checks, and live browser checks.
+AI coding tools (Claude Code, Codex, Gemini and Mistral Vibe) wrote most of the code and tests and checked the mathematics; the demo video uses synthesized narration. Every numerical solver, analytical identity, conservation residual, and policy comparison is implemented in deterministic local JavaScript and verified directly by the 510-test automated suite, 263 static compliance checks, and live browser checks.
 
 ## License
 
